@@ -87,7 +87,7 @@ export async function generateExcel(batch, currentLabel, currentStores, currentS
     hoursHeader.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
 
     for (let r = 1; r <= 2; r++) {
-      ws.getRow(r).height = 22;
+      ws.getRow(r).height = 25;
       for (let c = 1; c <= 9; c++) {
         ws.getCell(r, c).border = thinBorder;
       }
@@ -110,17 +110,17 @@ export async function generateExcel(batch, currentLabel, currentStores, currentS
         blankCell.fill = solid(STORE_ROW_TINT);
         blankCell.border = thinBorder;
       }
-      ws.getRow(currentRow).height = 22;
+      ws.getRow(currentRow).height = 26;
       currentRow += 1;
 
       store.people.forEach(person => {
         const personFill = toArgb(person.color);
 
         const personCell = ws.getCell(currentRow, 1);
-        personCell.value = person.name;
+        personCell.value = person.role ? `${person.name}\n(${person.role})` : person.name;
         personCell.fill = solid(personFill);
         personCell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: BLACK } };
-        personCell.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
+        personCell.alignment = { horizontal: 'left', vertical: 'middle', indent: 1, wrapText: true };
         personCell.border = thinBorder;
 
         let totalHours = 0;
@@ -146,16 +146,16 @@ export async function generateExcel(batch, currentLabel, currentStores, currentS
         totalCell.alignment = { horizontal: 'center', vertical: 'middle' };
         totalCell.border = thinBorder;
 
-        ws.getRow(currentRow).height = 30;
+        ws.getRow(currentRow).height = 42;
         currentRow += 1;
       });
     });
 
-    ws.getColumn(1).width = 28;
+    ws.getColumn(1).width = 30;
     for (let c = 2; c <= 8; c++) {
-      ws.getColumn(c).width = 23;
+      ws.getColumn(c).width = 25;
     }
-    ws.getColumn(9).width = 14;
+    ws.getColumn(9).width = 15;
   });
 
   const buffer = await wb.xlsx.writeBuffer();

@@ -31,7 +31,7 @@ function ShiftCell({ sched, onClick }) {
 }
 
 export default function StoreCard({
-  store, schedule, startDate, onAddPerson, onRemovePerson, onUpdatePersonName, onUpdatePersonColor, onUpdateShift, onApplyPattern
+  store, schedule, startDate, onAddPerson, onRemovePerson, onUpdatePersonName, onUpdatePersonRole, onUpdatePersonColor, onUpdateShift, onApplyPattern
 }) {
   const [activeModal, setActiveModal] = useState(null);
   const [pendingDelete, setPendingDelete] = useState(null);
@@ -43,7 +43,7 @@ export default function StoreCard({
   const calculateTotalHours = (personId) =>
     DAYS.reduce((total, day) => total + getShiftHours(schedule[store.id]?.[personId]?.[day]), 0);
 
-const countWorking = (day) =>
+  const countWorking = (day) =>
     store.people.filter(p => {
       const t = getSched(p.id, day).type;
       return t !== 'descansa' && t !== 'sin_turno' && t !== 'vacaciones';
@@ -52,7 +52,7 @@ const countWorking = (day) =>
   const storeHours = store.people.reduce((sum, p) => sum + calculateTotalHours(p.id), 0);
 
   const openModal = (person, day, isBulk = false) => {
-    setActiveModal({ personId: person.id, day, name: person.name, color: person.color, isBulk });
+    setActiveModal({ personId: person.id, day, name: person.name, role: person.role, color: person.color, isBulk });
   };
 
   const usedColors = new Set(store.people.map(p => p.color.toLowerCase()));
@@ -131,7 +131,7 @@ const countWorking = (day) =>
           <div className="hidden lg:block overflow-x-auto p-4">
             <div className="min-w-max flex flex-col w-full rounded-2xl border border-slate-200 overflow-hidden">
               <div className="flex bg-slate-50 border-b border-slate-200">
-                <div className="w-[200px] shrink-0 p-4 sticky left-0 z-20 bg-slate-50 border-r border-slate-200 font-black text-slate-400 uppercase text-[10px] tracking-widest">Personal</div>
+                <div className="w-[215px] shrink-0 p-4 sticky left-0 z-20 bg-slate-50 border-r border-slate-200 font-black text-slate-400 uppercase text-[10px] tracking-widest">Personal / Rol</div>
                 {DAYS.map(day => (
                   <div key={day} className="flex-1 min-w-[136px] p-4 text-center font-black text-slate-500 uppercase text-[11px] tracking-widest border-r border-slate-200">{SHORT_DAYS[day]}</div>
                 ))}
@@ -147,14 +147,19 @@ const countWorking = (day) =>
                     <div key={person.id} className="flex w-full group">
                       <div
                         onClick={() => openModal(person, 'LUNES', true)}
-                        className="w-[200px] shrink-0 p-3 sticky left-0 z-10 bg-white group-hover:bg-slate-50 border-r border-slate-200 flex items-center justify-between gap-2 transition-colors cursor-pointer"
+                        className="w-[215px] shrink-0 p-3 sticky left-0 z-10 bg-white group-hover:bg-slate-50 border-r border-slate-200 flex items-center justify-between gap-2 transition-colors cursor-pointer"
                       >
                         <div className="flex items-center gap-3 min-w-0">
                           <div className="w-9 h-9 rounded-full shrink-0 shadow-sm ring-2 ring-white" style={{ backgroundColor: person.color }}></div>
                           <div className="min-w-0">
                             <div className="font-black text-slate-800 text-xs truncate uppercase">{person.name}</div>
+                            {person.role && (
+                              <span className="inline-block text-[9px] font-black uppercase tracking-wider px-1.5 py-0.5 rounded bg-slate-100 text-slate-500 mt-0.5 truncate max-w-[115px]">
+                                {person.role}
+                              </span>
+                            )}
                             <div className="text-[10px] font-bold text-slate-400 flex items-center gap-1 mt-0.5 group-hover:text-[#d50000] transition-colors">
-                              <Pencil size={10} strokeWidth={3} /> Editar
+                              <Pencil size={9} strokeWidth={3} /> Editar
                             </div>
                           </div>
                         </div>
@@ -184,7 +189,7 @@ const countWorking = (day) =>
               </div>
 
               <div className="flex bg-slate-50 border-t-2 border-slate-200">
-                <div className="w-[200px] shrink-0 p-3 sticky left-0 z-10 bg-slate-50 border-r border-slate-200 flex items-center">
+                <div className="w-[215px] shrink-0 p-3 sticky left-0 z-10 bg-slate-50 border-r border-slate-200 flex items-center">
                   <span className="text-[10px] font-black text-slate-500 uppercase tracking-widest pl-1">Cobertura del día</span>
                 </div>
                 {DAYS.map(day => {
@@ -221,8 +226,15 @@ const countWorking = (day) =>
                   <div className="flex items-center gap-3 min-w-0">
                     <div className="w-10 h-10 rounded-full shrink-0 shadow-sm" style={{ backgroundColor: person.color }}></div>
                     <div className="min-w-0">
-                      <div className="font-black text-slate-800 text-sm truncate uppercase">{person.name}</div>
-                      <div className="text-[11px] font-bold text-slate-400">{calculateTotalHours(person.id)} horas · toca para editar</div>
+                      <div className="flex items-center gap-2">
+                        <span className="font-black text-slate-800 text-sm truncate uppercase">{person.name}</span>
+                        {person.role && (
+                          <span className="text-[9px] font-black uppercase px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 shrink-0">
+                            {person.role}
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[11px] font-bold text-slate-400 mt-0.5">{calculateTotalHours(person.id)} horas · toca para editar</div>
                     </div>
                   </div>
                   <button
@@ -241,16 +253,18 @@ const countWorking = (day) =>
                       <button
                         key={day}
                         onClick={() => openModal(person, day)}
-                        className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl border-2 transition-transform active:scale-[0.98] ${theme.cell}`}
+                        className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl border-2 overflow-hidden transition-transform active:scale-[0.98] ${theme.cell}`}
                       >
-                        <span className="w-9 text-[11px] font-black opacity-70 text-left">{SHORT_DAYS[day]}</span>
+                        <span className="w-8 shrink-0 text-[11px] font-black opacity-75 text-left">{SHORT_DAYS[day]}</span>
                         <div className="flex-1 text-left min-w-0">
-                          <div className="text-[11px] font-black uppercase tracking-wide leading-none">{SHIFT_NAMES[sched.type] || 'Mañana'}</div>
-                          <div className="text-[10px] font-semibold opacity-80 mt-1">
+                          <div className="text-[11px] font-black uppercase tracking-wide leading-none truncate">
+                            {SHIFT_NAMES[sched.type] || 'Mañana'}
+                          </div>
+                          <div className="text-[10px] font-semibold opacity-85 mt-1 truncate">
                             {rangeLabel(sched)}{breakText ? ` · ${breakText}` : ''}
                           </div>
                         </div>
-                        <HourBar sched={sched} className="w-20 shrink-0" />
+                        <HourBar sched={sched} className="w-16 sm:w-20 shrink-0" />
                       </button>
                     );
                   })}
@@ -279,12 +293,16 @@ const countWorking = (day) =>
           isOpen={true}
           onClose={() => setActiveModal(null)}
           personName={activeModal.name}
+          personRole={activeModal.role}
           personColor={activeModal.color}
           day={activeModal.day}
           isBulk={activeModal.isBulk}
           currentShift={getSched(activeModal.personId, activeModal.day)}
-          onSave={(type, start, end, selectedDays, breakHour) => onUpdateShift(store.id, activeModal.personId, selectedDays, type, start, end, breakHour)}
+          onSave={(type, start, end, selectedDays, breakHour, start2, end2) =>
+            onUpdateShift(store.id, activeModal.personId, selectedDays, type, start, end, breakHour, start2, end2)
+          }
           onUpdateName={(newName) => onUpdatePersonName(store.id, activeModal.personId, newName)}
+          onUpdateRole={(newRole) => onUpdatePersonRole(store.id, activeModal.personId, newRole)}
           onUpdateColor={(newColor) => onUpdatePersonColor(store.id, activeModal.personId, newColor)}
           onApplyPattern={(patternId) => onApplyPattern(store.id, activeModal.personId, patternId)}
         />

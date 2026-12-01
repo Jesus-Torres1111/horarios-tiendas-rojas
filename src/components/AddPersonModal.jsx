@@ -1,12 +1,13 @@
 import { useState, useEffect } from 'react';
-import { X, UserPlus, Check } from 'lucide-react';
-import { DEFAULT_COLORS } from '../utils/constants';
+import { X, UserPlus, Check, Briefcase } from 'lucide-react';
+import { DEFAULT_COLORS, WORKER_ROLES } from '../utils/constants';
 import { PATTERNS, PATTERN_ICONS } from '../utils/format';
 
 const PALETTE = Array.from(new Set([...DEFAULT_COLORS, '#faf20f', '#06b6d4', '#ff84a1', '#b97e2b']));
 
 export default function AddPersonModal({ onClose, onCreate, storeName, suggestedName, suggestedColor }) {
   const [name, setName] = useState(suggestedName);
+  const [role, setRole] = useState('CAJERO(A)');
   const [color, setColor] = useState(suggestedColor);
   const [pattern, setPattern] = useState('manana');
 
@@ -18,7 +19,12 @@ export default function AddPersonModal({ onClose, onCreate, storeName, suggested
 
   const handleSubmit = (e) => {
     e.preventDefault();
-    onCreate({ name: name.trim() || suggestedName, color, pattern });
+    onCreate({
+      name: name.trim() || suggestedName,
+      role: role.trim().toUpperCase() || 'AUXILIAR',
+      color,
+      pattern
+    });
     onClose();
   };
 
@@ -64,6 +70,39 @@ export default function AddPersonModal({ onClose, onCreate, storeName, suggested
                 className="flex-1 px-4 py-3 rounded-xl border-2 border-slate-200 bg-slate-50/50 text-sm font-black uppercase text-slate-900 placeholder-slate-300 focus:outline-none focus:border-[#d50000] focus:bg-white transition-colors"
               />
             </div>
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-black text-slate-500 uppercase tracking-widest mb-2">
+              <span className="inline-flex items-center gap-1.5"><Briefcase size={12} strokeWidth={3} /> Rol / Puesto</span>
+            </label>
+            <div className="flex flex-wrap gap-1.5 mb-2.5">
+              {WORKER_ROLES.map(r => {
+                const active = role === r;
+                return (
+                  <button
+                    key={r}
+                    type="button"
+                    onClick={() => setRole(r)}
+                    className={`px-3 py-1.5 rounded-xl text-[11px] font-black border-2 transition-all active:scale-95 ${
+                      active
+                        ? 'bg-slate-900 border-slate-900 text-white shadow-sm'
+                        : 'bg-white border-slate-200 text-slate-600 hover:border-slate-300'
+                    }`}
+                  >
+                    {r}
+                  </button>
+                );
+              })}
+            </div>
+            <input
+              type="text"
+              value={role}
+              onChange={(e) => setRole(e.target.value.toUpperCase())}
+              placeholder="O escribe otro puesto..."
+              maxLength={24}
+              className="w-full px-3.5 py-2.5 rounded-xl border-2 border-slate-200 bg-slate-50/50 text-xs font-black uppercase text-slate-800 placeholder-slate-300 focus:outline-none focus:border-[#d50000] focus:bg-white transition-colors"
+            />
           </div>
 
           <div>

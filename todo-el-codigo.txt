@@ -1,0 +1,2505 @@
+﻿==================== api\state.js ====================
+import process from 'node:process';
+
+const REDIS_URL = process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL;
+const REDIS_TOKEN = process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN;
+const STATE_KEY = 'rojas-state';
+
+export default async function handler(req, res) {
+  res.setHeader('Cache-Control', 'no-store');
+
+  const adminPassword = process.env.ADMIN_PASSWORD;
+  if (!adminPassword) return res.status(500).json({ error: 'admin_password_not_configured' });
+  if (req.headers['x-admin-key'] !== adminPassword) return res.status(401).json({ error: 'unauthorized' });
+  if (!REDIS_URL || !REDIS_TOKEN) return res.status(500).json({ error: 'db_not_configured' });
+
+  const headers = { Authorization: `Bearer ${REDIS_TOKEN}` };
+
+  try {
+    if (req.method === 'GET') {
+      const response = await fetch(`${REDIS_URL}/get/${STATE_KEY}`, { headers });
+      if (!response.ok) return res.status(502).json({ error: 'db_read_failed' });
+      const json = await response.json();
+      const data = json.result ? JSON.parse(json.result) : null;
+      return res.status(200).json({ data });
+    }
+
+    if (req.method === 'PUT') {
+      const body = typeof req.body === 'string' ? JSON.parse(req.body) : req.body;
+      if (!body || !Array.isArray(body.stores) || typeof body.schedule !== 'object') {
+        return res.status(400).json({ error: 'invalid_body' });
+      }
+      const response = await fetch(REDIS_URL, {
+        method: 'POST',
+        headers: { ...headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify(['SET', STATE_KEY, JSON.stringify(body)])
+      });
+      if (!response.ok) return res.status(502).json({ error: 'db_write_failed' });
+      return res.status(200).json({ ok: true });
+    }
+
+    res.setHeader('Allow', 'GET, PUT');
+    return res.status(405).json({ error: 'method_not_allowed' });
+  } catch {
+    return res.status(500).json({ error: 'server_error' });
+  }
+}
+
+==================== src\components\AddPersonModal.jsx ====================
+import { useState, useEffect } from 'react';
+import { X, UserPlus, Check } from 'lucide-react';
+import { DEFAULT_COLORS } from '../utils/constants';
+import { PATTERNS, PATTERN_ICONS } from '../utils/format';
+
+const PALETTE = Array.from(new Set([...DEFAULT_COLORS, '#faf20f', '#06b6d4', '#ff84a1', '#b97e2b']));
+
+export default function AddPersonModal({ onClose, onCreate, storeName, suggestedName, suggestedColor }) {
+  const [name, setName] = useState(suggestedName);
+  const [color, setColor] = useState(suggestedColor);
+  const [pattern, setPattern] = useState('manana');
+
+  useEffect(() => {
+    const handleEscape = (e) => { if (e.key === 'Escape') onClose(); };
+    document.addEventListener('keydown', handleEscape);
+    return () => document.removeEventListener('keydown', handleEscape);
+  }, [onClose]);
+
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    onCreate({ name: name.trim() || suggestedName, color, pattern });
+    onClose();
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/60 backdrop-blur-sm sm:p-4 fade-in"
+      onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
+    >
+      <form
+        onSubmit={handleSubmit}
+        className="bg-white w-full sm:max-w-lg rounded-t-[28px] sm:rounded-[28px] max-h-[92vh] flex flex-col overflow-hidden shadow-2xl pop-in"
+      >
+        <div className="px-6 py-5 border-b border-slate-100 flex items-center justify-between shrink-0">
+          <div className="flex items-center gap-3">
+            <div className="w-11 h-11 rounded-2xl bg-red-50 text-[#d50000] flex items-center justify-center">
+              <UserPlus size={22} strokeWidth={2.5} />
+            </div>
+            <div>
+              <h3 className="font-black text-slate-900 text-lg leading-tight">Agregar personal</h3>
+              <p className="text-xs font-bold text-slate-400 uppercase tracking-wider">{storeName}</p>
+            </div>
+          </div>
+          <button type="button" onClick={onClose} className="p-2 rounded-full bg-slate-50 border border-slate-100 text-slate-400 hover:text-[#d50000] transition-colors">
+            <X size={18} strokeWidth={3} />
+          </button>
+        </div>
+
+        <div className="p-6 space-y-6 overflow-y-auto">
+          <div>
+            <label className="block text-[11px] font-black text-slate-500 uppercase tracking-widest mb-2">Nombre</label>
+            <div className="flex items-center gap-3">
+              <div
+                className="w-12 h-12 rounded-full shrink-0 shadow-sm flex items-center justify-center text-white font-black text-lg"
+                style={{ backgroundColor: color }}
+              />
+              <input
+                type="text"
+                value={name}
+                onChange={(e) => setName(e.target.value.toUpperCase())}
+                placeholder="Ej: MARIA"
+                maxLength={20}
+                autoFocus
+                className="flex-1 px-4 py-3 rounded-xl border-2 border-slate-200 bg-slate-50/50 text-sm font-black uppercase text-slate-900 placeholder-slate-300 focus:outline-none focus:border-[#d50000] focus:bg-white transition-colors"
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-black text-slate-500 uppercase tracking-widest mb-2">Color en el horario</label>
+            <div className="flex flex-wrap items-center gap-2">
+              {PALETTE.map(c => (
+                <button
+                  key={c}
+                  type="button"
+                  onClick={() => setColor(c)}
+                  className={`w-9 h-9 rounded-full flex items-center justify-center shadow-sm transition-transform active:scale-90 ${color.toLowerCase() === c.toLowerCase() ? 'ring-2 ring-offset-2 ring-slate-900' : ''}`}
+                  style={{ backgroundColor: c }}
+                >
+                  {color.toLowerCase() === c.toLowerCase() && <Check size={16} strokeWidth={3} className="text-white mix-blend-difference" />}
+                </button>
+              ))}
+              <label className="w-9 h-9 rounded-full border-2 border-dashed border-slate-300 flex items-center justify-center text-slate-400 text-lg font-black cursor-pointer hover:border-slate-500 overflow-hidden relative">
+                +
+                <input
+                  type="color"
+                  value={color}
+                  onChange={(e) => setColor(e.target.value)}
+                  className="absolute inset-0 opacity-0 cursor-pointer"
+                />
+              </label>
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-[11px] font-black text-slate-500 uppercase tracking-widest mb-2">Â¿CÃ³mo trabaja?</label>
+            <div className="space-y-2">
+              {PATTERNS.map(p => {
+                const Icon = PATTERN_ICONS[p.id];
+                const selected = pattern === p.id;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    onClick={() => setPattern(p.id)}
+                    className={`w-full flex items-center gap-3 p-3.5 rounded-2xl border-2 text-left transition-all ${selected ? 'border-[#d50000] bg-red-50/60' : 'border-slate-100 bg-white hover:border-slate-300'}`}
+                  >
+                    <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${selected ? 'bg-[#d50000] text-white' : 'bg-slate-100 text-slate-500'}`}>
+                      <Icon size={18} strokeWidth={2.5} />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <div className={`font-black text-sm ${selected ? 'text-slate-900' : 'text-slate-700'}`}>{p.label}</div>
+                      <div className="text-[11px] font-semibold text-slate-400 leading-tight mt-0.5">{p.description}</div>
+                    </div>
+                    {selected && <Check size={18} strokeWidth={3} className="text-[#d50000] shrink-0" />}
+                  </button>
+                );
+              })}
+            </div>
+            <p className="text-[11px] font-semibold text-slate-400 mt-3">DespuÃ©s puedes cambiar cualquier dÃ­a tocÃ¡ndolo en la tabla.</p>
+          </div>
+        </div>
+
+        <div className="px-6 py-4 border-t border-slate-100 bg-white flex gap-3 shrink-0">
+          <button type="button" onClick={onClose} className="flex-1 py-3.5 rounded-xl border border-slate-200 text-slate-600 font-bold text-sm hover:bg-slate-50 transition-colors">
+            Cancelar
+          </button>
+          <button type="submit" className="flex-[2] py-3.5 rounded-xl bg-[#d50000] hover:bg-red-700 text-white font-bold text-sm shadow-md shadow-red-600/20 transition-all active:scale-[0.98]">
+            Agregar a la tienda
+          </button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+==================== src\components\DateRangePicker.jsx ====================
+import { useState, useRef, useEffect } from 'react';
+import { Calendar as CalendarIcon, ChevronLeft, ChevronRight } from 'lucide-react';
+import { toLocalDateString, parseLocalDate, getWeekRange } from '../utils/constants';
+
+const MONTHS = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
+const WEEKDAYS = ['Do', 'Lu', 'Ma', 'Mi', 'Ju', 'Vi', 'SÃ¡'];
+
+export default function DateRangePicker({ startDate, endDate, onDateChange }) {
+  const [isOpen, setIsOpen] = useState(false);
+  const [currentMonth, setCurrentMonth] = useState(() => parseLocalDate(startDate || toLocalDateString(new Date())));
+  const wrapperRef = useRef(null);
+
+  useEffect(() => {
+    function handleClickOutside(event) { if (wrapperRef.current && !wrapperRef.current.contains(event.target)) setIsOpen(false); }
+    function handleEscape(event) { if (event.key === 'Escape') setIsOpen(false); }
+    document.addEventListener('mousedown', handleClickOutside);
+    document.addEventListener('keydown', handleEscape);
+    return () => { document.removeEventListener('mousedown', handleClickOutside); document.removeEventListener('keydown', handleEscape); };
+  }, []);
+
+  const getDaysInMonth = (date) => new Date(date.getFullYear(), date.getMonth() + 1, 0).getDate();
+  const getFirstDayOfMonth = (date) => new Date(date.getFullYear(), date.getMonth(), 1).getDay();
+  const goToPrevMonth = () => setCurrentMonth(prev => new Date(prev.getFullYear(), prev.getMonth() - 1, 1));
+  const goToNextMonth = () => setCurrentMonth(prev => new Date(prev.getFullYear(), prev.getMonth() + 1, 1));
+
+  const applyWeekFromDate = (referenceDate) => {
+    const { start, end } = getWeekRange(referenceDate);
+    onDateChange(start, end);
+    setCurrentMonth(parseLocalDate(start));
+    setIsOpen(false);
+  };
+
+  const handleDateClick = (day) => {
+    const clickedDate = new Date(currentMonth.getFullYear(), currentMonth.getMonth(), day);
+    applyWeekFromDate(clickedDate);
+  };
+
+  const renderCalendar = () => {
+    const totalDays = getDaysInMonth(currentMonth);
+    const firstDay = getFirstDayOfMonth(currentMonth);
+    const cells = [];
+    for (let i = 0; i < firstDay; i++) cells.push(<div key={`empty-${i}`} className="h-9" />);
+    for (let d = 1; d <= totalDays; d++) {
+      const dateStr = toLocalDateString(new Date(currentMonth.getFullYear(), currentMonth.getMonth(), d));
+      const isStart = dateStr === startDate;
+      const isEnd = dateStr === endDate;
+      const isBetween = startDate && endDate && dateStr > startDate && dateStr < endDate;
+      let baseClass = 'h-9 w-9 rounded-full flex items-center justify-center text-xs font-bold cursor-pointer transition-colors ';
+
+      if (isStart || isEnd) baseClass += 'bg-[#e60000] text-white shadow-sm';
+      else if (isBetween) baseClass += 'bg-red-50 text-[#e60000]';
+      else baseClass += 'text-slate-700 hover:bg-slate-100';
+
+      cells.push(
+        <div key={d} className="flex justify-center">
+          <button type="button" onClick={() => handleDateClick(d)} className={baseClass}>{d}</button>
+        </div>
+      );
+    }
+    return cells;
+  };
+
+  const formatDisplay = (dateStr) => {
+    if (!dateStr) return '__ / ___';
+    const d = parseLocalDate(dateStr);
+    return `${d.getDate().toString().padStart(2, '0')} ${MONTHS[d.getMonth()].substring(0, 3)}`;
+  };
+
+  return (
+    <div className="relative w-full sm:w-auto" ref={wrapperRef}>
+      <button type="button" onClick={() => setIsOpen(!isOpen)} className="flex items-center justify-center bg-white border border-slate-200 hover:border-slate-300 rounded-xl px-4 py-3 transition-colors shadow-sm w-full sm:w-auto">
+        <CalendarIcon size={18} className="text-[#e60000] mr-3 shrink-0" strokeWidth={2.5} />
+        <div className="flex items-center text-sm font-bold text-slate-700 tracking-wide">
+          <span>{formatDisplay(startDate)}</span>
+          <span className="mx-2 text-slate-300 opacity-50">â†’</span>
+          <span>{formatDisplay(endDate)}</span>
+        </div>
+      </button>
+
+      {isOpen && (
+        <div className="absolute top-full mt-2 left-0 md:left-auto md:right-0 bg-white border border-slate-100 shadow-2xl rounded-[20px] p-5 w-80 z-50">
+          <div className="flex gap-2 mb-5">
+            <button type="button" onClick={() => applyWeekFromDate(new Date())} className="flex-1 text-[10px] font-black uppercase tracking-widest py-2.5 rounded-lg bg-slate-50 hover:bg-red-50 hover:text-[#e60000] text-slate-600 transition-colors">
+              Esta semana
+            </button>
+            <button type="button" onClick={() => { const nextWeek = new Date(); nextWeek.setDate(nextWeek.getDate() + 7); applyWeekFromDate(nextWeek); }} className="flex-1 text-[10px] font-black uppercase tracking-widest py-2.5 rounded-lg bg-slate-50 hover:bg-red-50 hover:text-[#e60000] text-slate-600 transition-colors">
+              PrÃ³x. semana
+            </button>
+          </div>
+          <div className="flex justify-between items-center mb-5">
+            <button type="button" onClick={goToPrevMonth} className="p-1.5 hover:bg-slate-100 rounded-lg text-slate-600 transition-colors">
+              <ChevronLeft size={18} strokeWidth={3} />
+            </button>
+            <span className="font-black text-slate-800 text-sm tracking-wide uppercase">
+              {MONTHS[currentMonth.getMonth()]} {currentMonth.getFullYear()}
+            </span>
+            <button type="button" onClick={goToNextMonth} className="p-1.5 hover:bg-slate-100 rounded-lg text-slate-600 transition-colors">
+              <ChevronRight size={18} strokeWidth={3} />
+            </button>
+          </div>
+          <div className="grid grid-cols-7 gap-1 mb-3">
+            {WEEKDAYS.map(d => (
+              <div key={d} className="text-center text-[10px] font-black uppercase tracking-widest text-slate-400">{d}</div>
+            ))}
+          </div>
+          <div className="grid grid-cols-7 gap-1">
+            {renderCalendar()}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+==================== src\components\HourBar.jsx ====================
+import { HOURS } from '../utils/constants';
+import { getShiftRange, SHIFT_THEME } from '../utils/format';
+
+export default function HourBar({ sched, className = '' }) {
+  const range = getShiftRange(sched);
+  const theme = SHIFT_THEME[sched?.type] || SHIFT_THEME['maÃ±ana'];
+  return (
+    <div className={`flex gap-px w-full ${className}`}>
+      {HOURS.map((_, i) => {
+        const active = range && i >= range.start && i <= range.end;
+        return (
+          <div
+            key={i}
+            className={`h-1.5 flex-1 rounded-[2px] ${active ? theme.barOn : theme.barOff}`}
+          />
+        );
+      })}
+    </div>
+  );
+}
+
+==================== src\components\Login.jsx ====================
+import { useState } from 'react';
+import { Lock, ArrowRight, ShieldCheck } from 'lucide-react';
+import { verifyPassword, setKey } from '../utils/storage';
+
+const VALID_HASH = '8c6976e5b5410415bde908bd4dee15dfb167a9c873fc4bb8a81f6f2ab448a918';
+
+async function hashPassword(password) {
+  const msgBuffer = new TextEncoder().encode(password);
+  const hashBuffer = await crypto.subtle.digest('SHA-256', msgBuffer);
+  const hashArray = Array.from(new Uint8Array(hashBuffer));
+  return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+export default function Login({ onLogin }) {
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState(false);
+  const [isLoading, setIsLoading] = useState(false);
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setIsLoading(true);
+    const result = await verifyPassword(password);
+    let isValid = result === 'ok';
+    if (result === 'offline') isValid = (await hashPassword(password)) === VALID_HASH;
+    if (isValid) {
+      setKey(password);
+      onLogin();
+    } else {
+      setError(true);
+      setPassword('');
+      setIsLoading(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-[#f4f7f9] flex flex-col items-center justify-center p-4 font-sans selection:bg-red-100 relative overflow-hidden">
+      <div className="absolute top-[-20%] left-[-10%] w-[70vw] h-[70vw] bg-[#d50000] rounded-full blur-[180px] opacity-10 pointer-events-none"></div>
+      <div className="absolute bottom-[-20%] right-[-10%] w-[60vw] h-[60vw] bg-blue-600 rounded-full blur-[180px] opacity-10 pointer-events-none"></div>
+
+      <div className="bg-white/80 backdrop-blur-2xl w-full max-w-md rounded-[32px] shadow-[0_20px_60px_-15px_rgba(0,0,0,0.1)] border border-white p-10 relative z-10">
+        <div className="flex flex-col items-center mb-10">
+          <div className="w-20 h-20 bg-gradient-to-br from-[#d50000] to-red-800 rounded-[24px] flex items-center justify-center mb-6 shadow-xl shadow-red-900/20">
+            <Lock size={36} className="text-white" strokeWidth={2.5} />
+          </div>
+          <h1 className="text-3xl font-black text-slate-900 tracking-tight text-center leading-tight">
+            Horarios <br/><span className="text-[#d50000]">Tiendas Rojas</span>
+          </h1>
+          <p className="text-slate-500 text-sm mt-3 font-bold text-center flex items-center gap-1.5">
+            <ShieldCheck size={16} className="text-[#d50000]"/> Acceso seguro al panel
+          </p>
+        </div>
+
+        <form onSubmit={handleSubmit} className="space-y-6">
+          <div className="relative">
+            <input
+              type="password"
+              value={password}
+              onChange={(e) => { setPassword(e.target.value); setError(false); }}
+              placeholder="ContraseÃ±a de administrador"
+              className={`w-full px-5 py-4 rounded-2xl border-2 text-sm font-bold focus:outline-none transition-all ${
+                error
+                  ? 'border-red-400 bg-red-50 text-red-900 placeholder-red-300'
+                  : 'border-slate-200 bg-slate-50/50 focus:border-slate-400 focus:bg-white text-slate-900 placeholder-slate-400'
+              }`}
+              autoFocus
+            />
+            {error && (
+              <p className="text-red-500 text-[11px] font-black uppercase tracking-widest mt-2 ml-2 fade-in">
+                ContraseÃ±a incorrecta
+              </p>
+            )}
+          </div>
+
+          <button
+            type="submit"
+            disabled={isLoading || password.length === 0}
+            className="w-full bg-[#d50000] hover:bg-red-700 disabled:bg-slate-200 disabled:text-slate-400 text-white font-black py-4 rounded-2xl flex items-center justify-center gap-2 transition-all active:scale-[0.98] shadow-lg shadow-red-600/20 disabled:shadow-none mt-2"
+          >
+            {isLoading ? 'Verificando...' : 'Iniciar SesiÃ³n'}
+            <ArrowRight size={18} strokeWidth={3}/>
+          </button>
+        </form>
+      </div>
+
+      <div className="mt-12 text-slate-400 text-[10px] font-black tracking-widest uppercase z-10">
+        Sistema de GestiÃ³n Interna
+      </div>
+    </div>
+  );
+}
+
+==================== src\components\PreviewExcel.jsx ====================
+import React, { useEffect } from 'react';
+import { X, TableProperties } from 'lucide-react';
+import { DAYS, getShiftHours, getWeekDates } from '../utils/constants';
+import { excelCellShiftText } from '../utils/format';
+
+const DEFAULT_SHIFT = { type: 'maÃ±ana', start: 0, end: 6 };
+
+function getCellVisual(type, personColor) {
+  if (type === 'descansa') {
+    return {
+      style: { backgroundColor: '#FF0000', color: '#FFFFFF' },
+      className: 'font-black'
+    };
+  }
+  if (type === 'vacaciones') {
+    return {
+      style: { backgroundColor: '#CCE5FF', color: '#004085' },
+      className: 'font-black'
+    };
+  }
+  if (type === 'sin_turno') {
+    return {
+      style: { backgroundColor: '#F1F5F9', color: '#94A3B8' },
+      className: 'font-bold'
+    };
+  }
+  return {
+    style: { backgroundColor: personColor, color: '#000000' },
+    className: 'font-bold'
+  };
+}
+
+export default function PreviewExcel({ isOpen, onClose, store, stores, schedule, startDate }) {
+  useEffect(() => {
+    const handleEscape = (e) => { if (e.key === 'Escape') onClose(); };
+    if (isOpen) document.addEventListener('keydown', handleEscape);
+    return () => document.removeEventListener('keydown', handleEscape);
+  }, [isOpen, onClose]);
+
+  const targetStores = stores ? stores : (store ? [store] : []);
+  if (!isOpen || targetStores.length === 0) return null;
+
+  const weekDates = getWeekDates(startDate);
+
+  return (
+    <div className="fixed inset-0 z-[120] flex items-center justify-center bg-slate-900/95 backdrop-blur-sm md:p-6 fade-in" onClick={onClose}>
+      <div className="bg-slate-100 w-full h-full md:h-auto md:max-w-[95vw] md:max-h-[95vh] md:rounded-[24px] shadow-2xl flex flex-col overflow-hidden" onClick={e => e.stopPropagation()}>
+
+        <div className="px-5 py-4 border-b border-slate-200 flex justify-between items-center bg-white shrink-0 shadow-sm z-10">
+          <div className="flex items-center gap-3">
+            <div className="p-2 bg-red-50 text-[#d50000] rounded-xl">
+              <TableProperties size={20} strokeWidth={2.5} />
+            </div>
+            <h3 className="font-black text-slate-900 text-sm md:text-base uppercase tracking-widest">
+              {stores ? 'Reporte Global de Tiendas' : `Reporte - ${store?.name}`}
+            </h3>
+          </div>
+          <button onClick={onClose} className="p-2 bg-slate-50 border border-slate-200 rounded-full hover:bg-red-50 hover:text-[#d50000] transition-colors shadow-sm">
+            <X size={20} strokeWidth={2.5} />
+          </button>
+        </div>
+
+        <div className="p-4 md:p-8 overflow-auto flex-1 bg-slate-100/50">
+          <div className="bg-white p-4 md:p-6 rounded-2xl shadow-xl border border-slate-200 w-max mx-auto">
+            <table className="border-collapse border border-black bg-white font-sans select-none">
+              <thead>
+                <tr>
+                  <th rowSpan={2} className="border border-black bg-white text-slate-900 px-6 py-3 text-base font-black tracking-wide min-w-[210px]">
+                    Nombres
+                  </th>
+                  {DAYS.map(day => (
+                    <th key={day} className="border border-black bg-[#b4c6e7] text-slate-900 px-4 py-1.5 text-xs font-black uppercase tracking-wider min-w-[165px]">
+                      {day}
+                    </th>
+                  ))}
+                  <th rowSpan={2} className="border border-black bg-[#7030A0] text-white px-4 py-3 text-xs font-black uppercase tracking-wider min-w-[95px]">
+                    Horas Prog.
+                  </th>
+                </tr>
+                <tr>
+                  {weekDates.map((dateStr, idx) => (
+                    <th key={idx} className="border border-black bg-white text-slate-800 px-3 py-1 text-xs font-bold">
+                      {dateStr}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+
+              <tbody>
+                {targetStores.map(currentStore => {
+                  if (currentStore.people.length === 0) return null;
+                  return (
+                    <React.Fragment key={currentStore.id}>
+                      <tr>
+                        <td className="border border-black bg-[#f4b084] text-slate-900 px-4 py-1.5 text-xs font-black uppercase tracking-wider text-center">
+                          {currentStore.name}
+                        </td>
+                        <td colSpan={8} className="border border-black bg-[#fce4d6]/40"></td>
+                      </tr>
+
+                      {currentStore.people.map(p => {
+                        let totalHours = 0;
+                        return (
+                          <tr key={p.id}>
+                            <td
+                              className="border border-black px-3 py-2 text-xs font-black uppercase whitespace-nowrap"
+                              style={{ backgroundColor: p.color, color: '#000000' }}
+                            >
+                              {p.name}
+                            </td>
+
+                            {DAYS.map(day => {
+                              const sched = schedule[currentStore.id]?.[p.id]?.[day] || DEFAULT_SHIFT;
+                              totalHours += getShiftHours(sched);
+                              const cellText = excelCellShiftText(sched);
+                              const visual = getCellVisual(sched.type, p.color);
+
+                              return (
+                                <td
+                                  key={day}
+                                  style={visual.style}
+                                  className={`border border-black px-2 py-2 text-center text-[11px] leading-snug whitespace-pre-line ${visual.className}`}
+                                >
+                                  {cellText}
+                                </td>
+                              );
+                            })}
+
+                            <td
+                              style={{ backgroundColor: p.color, color: '#000000' }}
+                              className="border border-black px-2 py-2 text-center text-xs font-black"
+                            >
+                              {totalHours} h
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </React.Fragment>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+==================== src\components\ShiftModal.jsx ====================
+import { useState, useEffect } from 'react';
+import { X, Check, Clock, Sparkles, Coffee } from 'lucide-react';
+import { DAYS, HOURS, SHIFT_TYPES, BREAK_OPTIONS, getShiftDetails, getShiftHours, isFullDayShift, getBreakMeta } from '../utils/constants';
+import { SHORT_DAYS, SHIFT_NAMES, PATTERNS, PATTERN_ICONS, hourLabel, rangeLabel } from '../utils/format';
+import HourBar from './HourBar';
+
+const WEEKDAYS = DAYS.slice(0, 5);
+const WEEKEND = DAYS.slice(5);
+
+function SectionTitle({ number, children, action }) {
+  return (
+    <div className="flex items-center justify-between mb-3">
+      <div className="flex items-center gap-2.5">
+        {number && (
+          <span className="w-5 h-5 rounded-full bg-slate-900 text-white text-[10px] font-black flex items-center justify-center">{number}</span>
+        )}
+        <h4 className="text-[11px] font-black text-slate-500 uppercase tracking-widest">{children}</h4>
+      </div>
+      {action}
+    </div>
+  );
+}
+
+export default function ShiftModal({
+  isOpen, onClose, personName, personColor, day, currentShift, onSave, isBulk,
+  onUpdateName, onUpdateColor, onApplyPattern
+}) {
+  const [selectedDays, setSelectedDays] = useState(isBulk ? [...DAYS] : [day]);
+  const [localShift, setLocalShift] = useState(() => {
+    const shift = { ...currentShift };
+    if (shift.type === 'personalizado' && shift.start < 0) {
+      shift.start = 0;
+      shift.end = 6;
+    }
+    if (isFullDayShift(shift.type, shift.start, shift.end) && !Number.isInteger(shift.breakHour)) {
+      shift.breakHour = 5;
+    }
+    return shift;
+  });
+  const [localName, setLocalName] = useState(personName);
+  const [localColor, setLocalColor] = useState(personColor);
+  const [picking, setPicking] = useState('start');
+  const [shiftTouched, setShiftTouched] = useState(false);
+
+  useEffect(() => {
+    const handleEscape = (e) => { if (e.key === 'Escape') onClose(); };
+    document.addEventListener('keydown', handleEscape);
+    return () => document.removeEventListener('keydown', handleEscape);
+  }, [onClose]);
+
+  if (!isOpen) return null;
+
+  const isCustom = localShift.type === 'personalizado';
+  const hasLunchBreak = isFullDayShift(localShift.type, localShift.start, localShift.end);
+  const willSaveShift = !isBulk || shiftTouched;
+  const totalHours = getShiftHours(localShift);
+
+  const toggleDay = (d) => {
+    setSelectedDays(prev => {
+      if (prev.includes(d)) return prev.length > 1 ? prev.filter(x => x !== d) : prev;
+      return [...prev, d];
+    });
+  };
+
+  const selectDays = (list) => setSelectedDays([...list]);
+
+  const selectType = (id) => {
+    setShiftTouched(true);
+    setPicking('start');
+    setLocalShift(prev => {
+      if (id === 'personalizado') {
+        const valid = prev.start >= 0 && prev.end >= prev.start;
+        const start = valid ? prev.start : 0;
+        const end = valid ? prev.end : 6;
+        const full = isFullDayShift('personalizado', start, end);
+        return {
+          type: id,
+          start,
+          end,
+          ...(full ? { breakHour: Number.isInteger(prev.breakHour) ? prev.breakHour : 5 } : {})
+        };
+      }
+      const details = getShiftDetails(id, undefined, undefined, prev.breakHour);
+      return { ...details, type: id };
+    });
+  };
+
+  const pickHour = (i) => {
+    setShiftTouched(true);
+    setLocalShift(prev => {
+      let nextStart;
+      let nextEnd;
+      if (picking === 'start') {
+        nextStart = i;
+        nextEnd = i;
+      } else if (i < prev.start) {
+        nextStart = i;
+        nextEnd = prev.start;
+      } else {
+        nextStart = prev.start;
+        nextEnd = i;
+      }
+      const full = isFullDayShift('personalizado', nextStart, nextEnd);
+      return {
+        ...prev,
+        start: nextStart,
+        end: nextEnd,
+        breakHour: full ? (Number.isInteger(prev.breakHour) ? prev.breakHour : 5) : undefined
+      };
+    });
+    setPicking(p => (p === 'start' ? 'end' : 'start'));
+  };
+
+  const selectBreakHour = (breakIndex) => {
+    setShiftTouched(true);
+    setLocalShift(prev => ({ ...prev, breakHour: breakIndex }));
+  };
+
+  const saveIdentity = () => {
+    const cleanName = localName.trim();
+    if (cleanName && cleanName !== personName) onUpdateName(cleanName);
+    if (localColor !== personColor) onUpdateColor(localColor);
+  };
+
+  const handleConfirm = () => {
+    if (willSaveShift) {
+      onSave(
+        localShift.type,
+        localShift.start,
+        localShift.end,
+        selectedDays,
+        hasLunchBreak ? (localShift.breakHour ?? 5) : undefined
+      );
+    }
+    saveIdentity();
+    onClose();
+  };
+
+  const handlePattern = (patternId) => {
+    onApplyPattern(patternId);
+    saveIdentity();
+    onClose();
+  };
+
+  const breakSummary = hasLunchBreak ? ` Â· Refrig. ${getBreakMeta(localShift.breakHour).short}` : '';
+  const summary = willSaveShift
+    ? `${selectedDays.length} ${selectedDays.length === 1 ? 'dÃ­a' : 'dÃ­as'} Â· ${SHIFT_NAMES[localShift.type]} Â· ${rangeLabel(localShift)}${breakSummary}${totalHours > 0 ? ` Â· ${totalHours} h` : ''}`
+    : 'Solo se guardarÃ¡n el nombre y el color';
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/60 backdrop-blur-sm sm:p-4 fade-in"
+      onClick={(e) => { if (e.target === e.currentTarget) onClose(); }}
+    >
+      <div className="bg-white w-full sm:max-w-xl rounded-t-[28px] sm:rounded-[28px] max-h-[94vh] flex flex-col overflow-hidden shadow-2xl pop-in">
+        <div className="px-6 py-5 border-b border-slate-100 flex items-center justify-between gap-4 shrink-0">
+          <div className="flex items-center gap-4 min-w-0">
+            <label className="relative w-12 h-12 rounded-full shadow-md shrink-0 cursor-pointer overflow-hidden ring-4 ring-slate-100" style={{ backgroundColor: localColor }}>
+              <input type="color" value={localColor} onChange={(e) => setLocalColor(e.target.value)} className="absolute inset-0 opacity-0 cursor-pointer" />
+            </label>
+            <div className="min-w-0">
+              <input
+                type="text"
+                value={localName}
+                onChange={(e) => setLocalName(e.target.value.toUpperCase())}
+                placeholder="Nombre"
+                maxLength={20}
+                className="font-black text-slate-900 text-lg bg-transparent border-b-2 border-dashed border-slate-200 focus:border-[#d50000] outline-none w-full max-w-[200px] transition-colors uppercase"
+              />
+              <p className="text-[11px] font-bold text-slate-400 mt-1 uppercase tracking-wider">
+                {isBulk ? 'Editar empleado y semana' : `Turno del ${day.charAt(0)}${day.slice(1).toLowerCase()}`}
+              </p>
+            </div>
+          </div>
+          <button onClick={onClose} className="p-2 rounded-full bg-slate-50 border border-slate-100 text-slate-400 hover:text-[#d50000] transition-colors shrink-0 self-start">
+            <X size={18} strokeWidth={3} />
+          </button>
+        </div>
+
+        <div className="overflow-y-auto flex-1 p-6 space-y-7 bg-white">
+          {isBulk && onApplyPattern && (
+            <div>
+              <SectionTitle>
+                <span className="inline-flex items-center gap-1.5"><Sparkles size={13} strokeWidth={3} className="text-[#d50000]" /> Plantillas rÃ¡pidas</span>
+              </SectionTitle>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {PATTERNS.map(p => {
+                  const Icon = PATTERN_ICONS[p.id];
+                  return (
+                    <button
+                      key={p.id}
+                      onClick={() => handlePattern(p.id)}
+                      className="flex items-center gap-3 p-3 rounded-2xl border-2 border-slate-100 hover:border-[#d50000] hover:bg-red-50/40 text-left transition-all active:scale-[0.98]"
+                    >
+                      <div className="w-9 h-9 rounded-xl bg-slate-100 text-slate-500 flex items-center justify-center shrink-0">
+                        <Icon size={16} strokeWidth={2.5} />
+                      </div>
+                      <span className="text-xs font-black text-slate-700 leading-tight">{p.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="text-[11px] font-semibold text-slate-400 mt-2">Reemplaza los 7 dÃ­as de esta persona.</p>
+            </div>
+          )}
+
+          <div>
+            <SectionTitle
+              number={1}
+              action={
+                <div className="flex gap-3">
+                  <button onClick={() => selectDays(WEEKDAYS)} className="text-[10px] font-black text-[#d50000] hover:underline uppercase tracking-wider">Lunâ€“Vie</button>
+                  <button onClick={() => selectDays(WEEKEND)} className="text-[10px] font-black text-[#d50000] hover:underline uppercase tracking-wider">Fin de semana</button>
+                  <button onClick={() => selectDays(DAYS)} className="text-[10px] font-black text-[#d50000] hover:underline uppercase tracking-wider">Todos</button>
+                </div>
+              }
+            >
+              Â¿QuÃ© dÃ­as cambiar?
+            </SectionTitle>
+            <div className="grid grid-cols-7 gap-1.5">
+              {DAYS.map(d => {
+                const isSel = selectedDays.includes(d);
+                return (
+                  <button
+                    key={d}
+                    onClick={() => toggleDay(d)}
+                    className={`py-3 rounded-xl text-[11px] font-black border-2 transition-all active:scale-95 ${isSel ? 'bg-slate-900 border-slate-900 text-white shadow-sm' : 'bg-white border-slate-200 text-slate-400 hover:border-slate-300'}`}
+                  >
+                    {SHORT_DAYS[d]}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div>
+            <SectionTitle number={2}>Elige el turno</SectionTitle>
+            <div className="grid grid-cols-2 gap-2.5">
+              {SHIFT_TYPES.map(opt => {
+                const selected = localShift.type === opt.id;
+                const Icon = opt.icon;
+                const preview = opt.id === 'personalizado'
+                  ? (isCustom ? localShift : { type: 'personalizado', start: -1, end: -1 })
+                  : { type: opt.id };
+                const rangeText = opt.id === 'descansa'
+                  ? 'DÃ­a libre'
+                  : opt.id === 'vacaciones'
+                    ? 'De vacaciones'
+                    : opt.id === 'sin_turno'
+                      ? 'No labora'
+                      : opt.id === 'personalizado' && !isCustom
+                        ? 'TÃº eliges las horas'
+                        : rangeLabel(preview);
+                return (
+                  <button
+                    key={opt.id}
+                    onClick={() => selectType(opt.id)}
+                    className={`p-3.5 rounded-2xl border-2 text-left transition-all active:scale-[0.97] flex flex-col gap-2.5 ${selected ? 'border-[#d50000] bg-red-50/50 shadow-md ring-1 ring-[#d50000]' : 'border-slate-100 bg-white hover:border-slate-300'}`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <Icon size={17} strokeWidth={2.5} className={selected ? 'text-[#d50000]' : 'text-slate-400'} />
+                        <span className={`font-black text-xs uppercase ${selected ? 'text-slate-900' : 'text-slate-600'}`}>{opt.label}</span>
+                      </div>
+                      {selected && <Check size={16} strokeWidth={3} className="text-[#d50000]" />}
+                    </div>
+                    <div className={`text-[11px] font-bold ${selected ? 'text-[#d50000]' : 'text-slate-400'}`}>{rangeText}</div>
+                    <HourBar sched={preview} />
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {isCustom && (
+            <div className="fade-in">
+              <SectionTitle number={3}>
+                <span className="inline-flex items-center gap-1.5"><Clock size={13} strokeWidth={3} /> Horas de trabajo</span>
+              </SectionTitle>
+              <div className="rounded-2xl bg-violet-50/60 border border-violet-100 p-4">
+                <p className="text-xs font-bold text-violet-700 mb-3">
+                  {picking === 'start' ? 'Paso 1: toca la hora en que entra' : 'Paso 2: toca la Ãºltima hora que trabaja'}
+                </p>
+                <div className="grid grid-cols-4 sm:grid-cols-7 gap-1.5">
+                  {HOURS.map((_, i) => {
+                    const inRange = i >= localShift.start && i <= localShift.end;
+                    const isEdge = i === localShift.start || i === localShift.end;
+                    return (
+                      <button
+                        key={i}
+                        onClick={() => pickHour(i)}
+                        className={`py-2.5 rounded-lg border-2 text-[11px] font-black transition-all active:scale-95 ${isEdge ? 'bg-violet-600 border-violet-600 text-white shadow-sm' : inRange ? 'bg-violet-100 border-violet-200 text-violet-800' : 'bg-white border-slate-200 text-slate-500 hover:border-violet-300'}`}
+                      >
+                        {hourLabel(i, 'start').replace(':00', '')}
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="mt-4 flex items-center justify-between rounded-xl bg-white border border-violet-100 px-4 py-3">
+                  <div className="text-xs font-bold text-slate-500">
+                    Entra <span className="text-slate-900 font-black">{hourLabel(localShift.start, 'start')}</span>
+                    <span className="mx-2 text-slate-300">â†’</span>
+                    Sale <span className="text-slate-900 font-black">{hourLabel(localShift.end, 'end')}</span>
+                  </div>
+                  <span className="text-xs font-black text-violet-700">{totalHours} h</span>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {hasLunchBreak && (
+            <div className="fade-in">
+              <SectionTitle number={isCustom ? 4 : 3}>
+                <span className="inline-flex items-center gap-1.5"><Coffee size={13} strokeWidth={3} className="text-amber-600" /> Hora de refrigerio (1h descontada)</span>
+              </SectionTitle>
+              <div className="rounded-2xl bg-amber-50/70 border border-amber-200 p-4 space-y-3">
+                <p className="text-xs font-bold text-amber-900">
+                  Jornada completa detectada ({totalHours} h efectivas). Elige la hora de almuerzo:
+                </p>
+                <div className="grid grid-cols-2 gap-2">
+                  {BREAK_OPTIONS.map(opt => {
+                    const active = (localShift.breakHour ?? 5) === opt.index;
+                    return (
+                      <button
+                        key={opt.index}
+                        type="button"
+                        onClick={() => selectBreakHour(opt.index)}
+                        className={`px-3.5 py-2.5 rounded-xl border-2 text-xs font-black transition-all flex items-center justify-between ${active ? 'bg-amber-600 border-amber-600 text-white shadow-sm' : 'bg-white border-amber-200 text-amber-900 hover:border-amber-400'}`}
+                      >
+                        <span>{opt.label}</span>
+                        {active && <Check size={14} strokeWidth={3} />}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+
+        <div className="px-6 py-4 border-t border-slate-100 bg-slate-50/60 shrink-0">
+          <p className="text-[11px] font-bold text-slate-500 mb-3 truncate">{summary}</p>
+          <div className="flex gap-3">
+            <button onClick={onClose} className="flex-1 py-3.5 rounded-xl border border-slate-200 bg-white text-slate-600 font-bold text-sm hover:bg-slate-50 transition-colors">
+              Cancelar
+            </button>
+            <button onClick={handleConfirm} className="flex-[2] py-3.5 rounded-xl bg-[#d50000] hover:bg-red-700 text-white font-bold text-sm shadow-md shadow-red-600/20 transition-all active:scale-[0.98]">
+              Guardar cambios
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+==================== src\components\StoreCard.jsx ====================
+import { useState } from 'react';
+import { Trash2, Plus, Users, TableProperties, Store as StoreIcon, Pencil } from 'lucide-react';
+import { DAYS, DEFAULT_COLORS, getShiftHours } from '../utils/constants';
+import { SHORT_DAYS, SHIFT_THEME, SHIFT_NAMES, rangeLabel, breakBadgeLabel } from '../utils/format';
+import HourBar from './HourBar';
+import ShiftModal from './ShiftModal';
+import AddPersonModal from './AddPersonModal';
+import PreviewExcel from './PreviewExcel';
+
+const DEFAULT_SHIFT = { type: 'maÃ±ana', start: 0, end: 6 };
+const WEEKLY_REFERENCE_HOURS = 48;
+
+function ShiftCell({ sched, onClick }) {
+  const theme = SHIFT_THEME[sched.type] || SHIFT_THEME['maÃ±ana'];
+  const breakText = breakBadgeLabel(sched);
+  return (
+    <button
+      onClick={onClick}
+      className={`w-full min-h-[70px] px-2.5 py-2 rounded-xl border-2 flex flex-col justify-between gap-1.5 text-left transition-all active:scale-[0.97] ${theme.cell}`}
+    >
+      <div>
+        <div className="text-[10px] font-black uppercase tracking-wider leading-none">{SHIFT_NAMES[sched.type] || 'MaÃ±ana'}</div>
+        <div className="text-[10px] font-semibold opacity-85 mt-1 leading-tight">{rangeLabel(sched)}</div>
+        {breakText && (
+          <div className="text-[9px] font-black opacity-95 mt-0.5 leading-tight underline decoration-dotted">{breakText}</div>
+        )}
+      </div>
+      <HourBar sched={sched} />
+    </button>
+  );
+}
+
+export default function StoreCard({
+  store, schedule, startDate, onAddPerson, onRemovePerson, onUpdatePersonName, onUpdatePersonColor, onUpdateShift, onApplyPattern
+}) {
+  const [activeModal, setActiveModal] = useState(null);
+  const [pendingDelete, setPendingDelete] = useState(null);
+  const [showPreview, setShowPreview] = useState(false);
+  const [showAdd, setShowAdd] = useState(false);
+
+  const getSched = (personId, day) => schedule[store.id]?.[personId]?.[day] || DEFAULT_SHIFT;
+
+  const calculateTotalHours = (personId) =>
+    DAYS.reduce((total, day) => total + getShiftHours(schedule[store.id]?.[personId]?.[day]), 0);
+
+const countWorking = (day) =>
+    store.people.filter(p => {
+      const t = getSched(p.id, day).type;
+      return t !== 'descansa' && t !== 'sin_turno' && t !== 'vacaciones';
+    }).length;
+
+  const storeHours = store.people.reduce((sum, p) => sum + calculateTotalHours(p.id), 0);
+
+  const openModal = (person, day, isBulk = false) => {
+    setActiveModal({ personId: person.id, day, name: person.name, color: person.color, isBulk });
+  };
+
+  const usedColors = new Set(store.people.map(p => p.color.toLowerCase()));
+  const suggestedColor = DEFAULT_COLORS.find(c => !usedColors.has(c.toLowerCase())) || '#6366f1';
+  const suggestedName = `NUEVO ${store.people.length + 1}`;
+
+  const confirmRemovePerson = () => {
+    onRemovePerson(store.id, pendingDelete.id);
+    setPendingDelete(null);
+  };
+
+  const coverageStyle = (n) => {
+    if (n === 0) return 'bg-red-100 text-red-700 border-red-200';
+    if (n === 1) return 'bg-amber-100 text-amber-800 border-amber-200';
+    return 'bg-emerald-100 text-emerald-800 border-emerald-200';
+  };
+
+  return (
+    <section className="bg-white rounded-[24px] shadow-[0_2px_20px_rgb(0,0,0,0.03)] border border-slate-200 overflow-hidden">
+      <div className="p-5 md:p-6 flex flex-col md:flex-row justify-between items-start md:items-center gap-4 border-b border-slate-100">
+        <div className="flex items-center gap-4">
+          <div className="w-12 h-12 rounded-2xl bg-red-50 text-[#d50000] flex items-center justify-center shrink-0">
+            <StoreIcon size={22} strokeWidth={2.5} />
+          </div>
+          <div>
+            <h2 className="text-slate-900 font-black text-base md:text-lg uppercase tracking-wide leading-tight">{store.name}</h2>
+            <p className="text-xs font-bold text-slate-400 mt-1">
+              {store.people.length} {store.people.length === 1 ? 'persona' : 'personas'} Â· {storeHours} horas programadas
+            </p>
+          </div>
+        </div>
+        <div className="flex items-center gap-3 w-full md:w-auto">
+          <button
+            onClick={() => setShowPreview(true)}
+            className="hidden lg:flex items-center gap-2 text-slate-600 hover:text-slate-900 text-sm font-bold border border-slate-200 hover:bg-slate-50 px-5 py-2.5 rounded-xl transition-colors"
+          >
+            <TableProperties size={16} strokeWidth={2.5} /> Ver reporte
+          </button>
+          <button
+            onClick={() => setShowAdd(true)}
+            className="flex-1 md:flex-none flex items-center justify-center gap-2 bg-[#d50000] hover:bg-red-700 text-white text-sm font-bold px-5 py-2.5 rounded-xl shadow-md shadow-red-600/20 transition-all active:scale-95"
+          >
+            <Plus size={16} strokeWidth={3} /> Agregar personal
+          </button>
+        </div>
+      </div>
+
+      <div className="px-5 md:px-6 py-3 bg-slate-50/60 border-b border-slate-100 flex flex-wrap items-center gap-x-4 gap-y-2">
+        <span className="text-[10px] font-black text-slate-400 uppercase tracking-widest">Leyenda</span>
+        {Object.keys(SHIFT_NAMES).map(type => (
+          <span key={type} className="inline-flex items-center gap-1.5 text-[11px] font-bold text-slate-500">
+            <span className={`w-2.5 h-2.5 rounded-full ${SHIFT_THEME[type].dot}`}></span>
+            {SHIFT_NAMES[type]}
+          </span>
+        ))}
+      </div>
+
+      {store.people.length === 0 ? (
+        <div className="flex flex-col items-center justify-center gap-4 py-16 px-6 text-center">
+          <div className="w-14 h-14 rounded-2xl bg-slate-50 border border-slate-200 flex items-center justify-center text-slate-400">
+            <Users size={26} strokeWidth={2} />
+          </div>
+          <div>
+            <p className="text-sm text-slate-700 font-black">Esta tienda aÃºn no tiene personal</p>
+            <p className="text-xs text-slate-400 font-semibold mt-1">Agrega a la primera persona para empezar a armar el horario.</p>
+          </div>
+          <button
+            onClick={() => setShowAdd(true)}
+            className="flex items-center gap-2 bg-[#d50000] hover:bg-red-700 text-white text-sm font-bold px-6 py-3 rounded-xl shadow-md shadow-red-600/20 transition-all active:scale-95"
+          >
+            <Plus size={16} strokeWidth={3} /> Agregar personal
+          </button>
+        </div>
+      ) : (
+        <>
+          <div className="hidden lg:block overflow-x-auto p-4">
+            <div className="min-w-max flex flex-col w-full rounded-2xl border border-slate-200 overflow-hidden">
+              <div className="flex bg-slate-50 border-b border-slate-200">
+                <div className="w-[200px] shrink-0 p-4 sticky left-0 z-20 bg-slate-50 border-r border-slate-200 font-black text-slate-400 uppercase text-[10px] tracking-widest">Personal</div>
+                {DAYS.map(day => (
+                  <div key={day} className="flex-1 min-w-[136px] p-4 text-center font-black text-slate-500 uppercase text-[11px] tracking-widest border-r border-slate-200">{SHORT_DAYS[day]}</div>
+                ))}
+                <div className="w-[100px] shrink-0 p-4 text-center font-black text-slate-400 uppercase text-[10px] tracking-widest">Horas</div>
+              </div>
+
+              <div className="divide-y divide-slate-100 bg-white">
+                {store.people.map(person => {
+                  const totalHours = calculateTotalHours(person.id);
+                  const ratio = Math.min(1, totalHours / WEEKLY_REFERENCE_HOURS);
+                  const overLimit = totalHours > WEEKLY_REFERENCE_HOURS;
+                  return (
+                    <div key={person.id} className="flex w-full group">
+                      <div
+                        onClick={() => openModal(person, 'LUNES', true)}
+                        className="w-[200px] shrink-0 p-3 sticky left-0 z-10 bg-white group-hover:bg-slate-50 border-r border-slate-200 flex items-center justify-between gap-2 transition-colors cursor-pointer"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="w-9 h-9 rounded-full shrink-0 shadow-sm ring-2 ring-white" style={{ backgroundColor: person.color }}></div>
+                          <div className="min-w-0">
+                            <div className="font-black text-slate-800 text-xs truncate uppercase">{person.name}</div>
+                            <div className="text-[10px] font-bold text-slate-400 flex items-center gap-1 mt-0.5 group-hover:text-[#d50000] transition-colors">
+                              <Pencil size={10} strokeWidth={3} /> Editar
+                            </div>
+                          </div>
+                        </div>
+                        <button
+                          onClick={(e) => { e.stopPropagation(); setPendingDelete({ id: person.id, name: person.name }); }}
+                          className="text-slate-300 hover:text-red-500 hover:bg-red-50 rounded-lg transition-colors shrink-0 p-1.5"
+                        >
+                          <Trash2 size={16} strokeWidth={2.5} />
+                        </button>
+                      </div>
+
+                      {DAYS.map(day => (
+                        <div key={day} className="flex-1 min-w-[136px] p-2 border-r border-slate-100 flex items-center">
+                          <ShiftCell sched={getSched(person.id, day)} onClick={() => openModal(person, day)} />
+                        </div>
+                      ))}
+
+                      <div className="w-[100px] shrink-0 p-2 flex flex-col items-center justify-center gap-1.5" title={`Referencia: ${WEEKLY_REFERENCE_HOURS} h semanales`}>
+                        <div className="font-black text-slate-800 text-base leading-none">{totalHours}<span className="text-[10px] text-slate-400 ml-0.5">h</span></div>
+                        <div className="w-12 h-1.5 rounded-full bg-slate-100 overflow-hidden">
+                          <div className={`h-full ${overLimit ? 'bg-amber-500' : 'bg-emerald-500'}`} style={{ width: `${ratio * 100}%` }} />
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div className="flex bg-slate-50 border-t-2 border-slate-200">
+                <div className="w-[200px] shrink-0 p-3 sticky left-0 z-10 bg-slate-50 border-r border-slate-200 flex items-center">
+                  <span className="text-[10px] font-black text-slate-500 uppercase tracking-widest pl-1">Cobertura del dÃ­a</span>
+                </div>
+                {DAYS.map(day => {
+                  const n = countWorking(day);
+                  return (
+                    <div key={day} className="flex-1 min-w-[136px] p-2 border-r border-slate-200 flex items-center justify-center">
+                      <span className={`px-3 py-1 rounded-full border text-[11px] font-black ${coverageStyle(n)}`}>
+                        {n}/{store.people.length} trabajan
+                      </span>
+                    </div>
+                  );
+                })}
+                <div className="w-[100px] shrink-0 p-2 flex items-center justify-center">
+                  <span className="font-black text-slate-800 text-sm">{storeHours}<span className="text-[10px] text-slate-400 ml-0.5">h</span></span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="block lg:hidden p-4 space-y-4 bg-slate-50/60">
+            <button
+              onClick={() => setShowPreview(true)}
+              className="w-full bg-slate-900 hover:bg-slate-800 text-white font-bold py-3.5 rounded-xl flex items-center justify-center gap-2 shadow-md transition-all active:scale-95"
+            >
+              <TableProperties size={18} strokeWidth={2.5} /> Ver tabla completa
+            </button>
+
+            {store.people.map(person => (
+              <div key={person.id} className="bg-white border border-slate-200 rounded-2xl shadow-sm overflow-hidden">
+                <div
+                  onClick={() => openModal(person, 'LUNES', true)}
+                  className="px-4 py-3.5 flex justify-between items-center border-b border-slate-100 cursor-pointer active:bg-slate-50 transition-colors"
+                >
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="w-10 h-10 rounded-full shrink-0 shadow-sm" style={{ backgroundColor: person.color }}></div>
+                    <div className="min-w-0">
+                      <div className="font-black text-slate-800 text-sm truncate uppercase">{person.name}</div>
+                      <div className="text-[11px] font-bold text-slate-400">{calculateTotalHours(person.id)} horas Â· toca para editar</div>
+                    </div>
+                  </div>
+                  <button
+                    onClick={(e) => { e.stopPropagation(); setPendingDelete({ id: person.id, name: person.name }); }}
+                    className="text-slate-300 hover:text-red-500 border border-slate-100 p-2 rounded-xl transition-colors shrink-0"
+                  >
+                    <Trash2 size={16} strokeWidth={2.5} />
+                  </button>
+                </div>
+                <div className="p-3 space-y-2">
+                  {DAYS.map(day => {
+                    const sched = getSched(person.id, day);
+                    const theme = SHIFT_THEME[sched.type] || SHIFT_THEME['maÃ±ana'];
+                    const breakText = breakBadgeLabel(sched);
+                    return (
+                      <button
+                        key={day}
+                        onClick={() => openModal(person, day)}
+                        className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl border-2 transition-transform active:scale-[0.98] ${theme.cell}`}
+                      >
+                        <span className="w-9 text-[11px] font-black opacity-70 text-left">{SHORT_DAYS[day]}</span>
+                        <div className="flex-1 text-left min-w-0">
+                          <div className="text-[11px] font-black uppercase tracking-wide leading-none">{SHIFT_NAMES[sched.type] || 'MaÃ±ana'}</div>
+                          <div className="text-[10px] font-semibold opacity-80 mt-1">
+                            {rangeLabel(sched)}{breakText ? ` Â· ${breakText}` : ''}
+                          </div>
+                        </div>
+                        <HourBar sched={sched} className="w-20 shrink-0" />
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ))}
+          </div>
+        </>
+      )}
+
+      <PreviewExcel isOpen={showPreview} onClose={() => setShowPreview(false)} store={store} schedule={schedule} startDate={startDate} />
+
+      {showAdd && (
+        <AddPersonModal
+          onClose={() => setShowAdd(false)}
+          onCreate={(data) => onAddPerson(store.id, data)}
+          storeName={store.name}
+          suggestedName={suggestedName}
+          suggestedColor={suggestedColor}
+        />
+      )}
+
+      {activeModal && (
+        <ShiftModal
+          key={`${activeModal.personId}-${activeModal.day}-${activeModal.isBulk}`}
+          isOpen={true}
+          onClose={() => setActiveModal(null)}
+          personName={activeModal.name}
+          personColor={activeModal.color}
+          day={activeModal.day}
+          isBulk={activeModal.isBulk}
+          currentShift={getSched(activeModal.personId, activeModal.day)}
+          onSave={(type, start, end, selectedDays, breakHour) => onUpdateShift(store.id, activeModal.personId, selectedDays, type, start, end, breakHour)}
+          onUpdateName={(newName) => onUpdatePersonName(store.id, activeModal.personId, newName)}
+          onUpdateColor={(newColor) => onUpdatePersonColor(store.id, activeModal.personId, newColor)}
+          onApplyPattern={(patternId) => onApplyPattern(store.id, activeModal.personId, patternId)}
+        />
+      )}
+
+      {pendingDelete && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4 fade-in">
+          <div className="bg-white rounded-3xl shadow-2xl max-w-sm w-full p-8 text-center pop-in">
+            <div className="w-16 h-16 bg-red-50 rounded-full flex items-center justify-center mx-auto mb-4 text-red-500">
+              <Trash2 size={26} strokeWidth={2.5} />
+            </div>
+            <h3 className="font-black text-slate-900 text-lg mb-2">Eliminar empleado</h3>
+            <p className="text-sm text-slate-500 mb-8 font-medium">
+              Â¿Seguro que quieres eliminar a <strong className="text-slate-800">{pendingDelete.name}</strong> de {store.name}? Esta acciÃ³n no se puede deshacer.
+            </p>
+            <div className="flex gap-3">
+              <button onClick={() => setPendingDelete(null)} className="flex-1 py-3 rounded-xl border border-slate-200 text-slate-600 font-bold text-sm hover:bg-slate-50 transition-colors">Cancelar</button>
+              <button onClick={confirmRemovePerson} className="flex-1 py-3 rounded-xl bg-[#d50000] hover:bg-red-700 text-white font-bold text-sm transition-colors shadow-md shadow-red-600/20">Eliminar</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </section>
+  );
+}
+
+==================== src\utils\constants.js ====================
+import { Sun, Sunset, Briefcase, BedDouble, Clock, CalendarOff, Plane } from 'lucide-react';
+
+export const DAYS = ['LUNES', 'MARTES', 'MIÃ‰RCOLES', 'JUEVES', 'VIERNES', 'SÃBADO', 'DOMINGO'];
+
+export const HOURS = [
+  '8:00 a 9:00', '9:00 a 10:00', '10:00 a 11:00', '11:00 a 12:00', '12:00 a 1:00',
+  '1:00 a 2:00', '2:00 a 3:00', '3:00 a 4:00', '4:00 a 5:00', '5:00 a 6:00',
+  '6:00 a 7:00', '7:00 a 8:00', '8:00 a 9:00', '9:00 a 10:00'
+];
+
+export const BREAK_OPTIONS = [
+  { index: 4, label: '12:00 pm â€“ 1:00 pm', short: '12:00PM-1:00PM' },
+  { index: 5, label: '1:00 pm â€“ 2:00 pm', short: '1:00PM-2:00PM' },
+  { index: 6, label: '2:00 pm â€“ 3:00 pm', short: '2:00PM-3:00PM' },
+  { index: 7, label: '3:00 pm â€“ 4:00 pm', short: '3:00PM-4:00PM' }
+];
+
+export const DEFAULT_COLORS = [
+  '#d50000', '#3b82f6', '#168428', '#aa6a11',
+  '#8b5cf6', '#ec4899', '#14b8a6', '#f97316'
+];
+
+export const INITIAL_STORES = [
+  {
+    id: 1, name: 'TIENDA 1 - NUEVA VILLA', title: 'HORARIO DEL PERSONAL DE TIENDAS ROJAS EIRL - NUEVA VILLA - TIENDA 1',
+    people: [
+      { id: 'p1', name: 'HILDA', color: '#d50000' },
+      { id: 'p4', name: 'JACKIE', color: '#0c899f' },
+      { id: 'p2', name: 'DEYSI', color: '#3b82f6' },
+      { id: 'p5', name: 'MARCOS', color: '#b97e2b' },
+      { id: 'p6', name: 'EMELI', color: '#a855f7' },
+      { id: 'p3', name: 'JANET', color: '#168428' }
+    ]
+  },
+  {
+    id: 2, name: 'TIENDA 2 - NUEVA VILLA', title: 'HORARIO DEL PERSONAL DE TIENDAS ROJAS EIRL - NUEVA VILLA - TIENDA 2',
+    people: [
+      { id: 'p7', name: 'CARLA', color: '#ff84a1' },
+      { id: 'p8', name: 'TANIA', color: '#faf20f' },
+      { id: 'p9', name: 'YORLEY', color: '#348594' },
+      { id: 'p10', name: 'MARTÃN', color: '#06b6d4' }
+    ]
+  }
+];
+
+export function isFullDayShift(type, start, end) {
+  if (type === 'completo') return true;
+  if (type === 'personalizado' && start === 0 && end >= 12) return true;
+  return false;
+}
+
+export function getBreakMeta(breakHour) {
+  const idx = Number.isInteger(breakHour) ? breakHour : 5;
+  return BREAK_OPTIONS.find(b => b.index === idx) || BREAK_OPTIONS[1];
+}
+
+export function getShiftDetails(type, currentStart, currentEnd, currentBreak) {
+  switch (type) {
+    case 'maÃ±ana': return { start: 0, end: 6 };
+    case 'tarde': return { start: 6, end: 12 };
+    case 'tarde2': return { start: 7, end: 13 };
+    case 'completo': return { start: 0, end: 12, breakHour: Number.isInteger(currentBreak) ? currentBreak : 5 };
+    case 'descansa': return { start: -1, end: -1 };
+    case 'sin_turno': return { start: -1, end: -1 };
+    case 'vacaciones': return { start: -1, end: -1 };
+    case 'personalizado': {
+      const start = parseInt(currentStart ?? 0, 10);
+      const end = parseInt(currentEnd ?? 6, 10);
+      const full = isFullDayShift('personalizado', start, end);
+      return {
+        start,
+        end,
+        ...(full ? { breakHour: Number.isInteger(currentBreak) ? currentBreak : 5 } : {})
+      };
+    }
+    default: return { start: 0, end: 6 };
+  }
+}
+
+export function getShiftHours(sched) {
+  if (!sched || sched.type === 'descansa' || sched.type === 'sin_turno' || sched.type === 'vacaciones') return 0;
+  const { start, end } = sched.type === 'personalizado' ? sched : getShiftDetails(sched.type);
+  if (start < 0 || end < start) return 0;
+  const rawHours = end - start + 1;
+  return isFullDayShift(sched.type, start, end) ? Math.max(0, rawHours - 1) : rawHours;
+}
+
+function hourEdge(index, edge) {
+  const raw = HOURS[index];
+  if (!raw) return '';
+  const [from, to] = raw.split(' a ');
+  return edge === 'start' ? from : to;
+}
+
+function shiftRangeLabel(type) {
+  const { start, end } = getShiftDetails(type);
+  return `${hourEdge(start, 'start')} - ${hourEdge(end, 'end')}`;
+}
+
+export const SHIFT_TYPES = [
+  { id: 'maÃ±ana', label: 'MaÃ±ana', icon: Sun, getRange: () => shiftRangeLabel('maÃ±ana') },
+  { id: 'tarde', label: 'Tarde 1', icon: Sunset, getRange: () => shiftRangeLabel('tarde') },
+  { id: 'tarde2', label: 'Tarde 2', icon: Sunset, getRange: () => shiftRangeLabel('tarde2') },
+  { id: 'completo', label: 'DÃ­a completo', icon: Briefcase, getRange: () => shiftRangeLabel('completo') },
+  { id: 'descansa', label: 'Descanso', icon: BedDouble, getRange: () => 'DÃ­a libre' },
+  { id: 'vacaciones', label: 'Vacaciones', icon: Plane, getRange: () => 'De vacaciones' },
+  { id: 'sin_turno', label: 'Sin turno', icon: CalendarOff, getRange: () => 'No labora (Auxiliar)' },
+  { id: 'personalizado', label: 'Personalizado', icon: Clock, getRange: () => 'Elegir horas' }
+];
+
+export function getShiftMeta(type) {
+  return SHIFT_TYPES.find(s => s.id === type) || SHIFT_TYPES[0];
+}
+
+export function formatWeekLabel(startDateStr, endDateStr) {
+  if (!startDateStr || !endDateStr) return '';
+  try {
+    const [, m1, d1] = startDateStr.split('-');
+    const [, m2, d2] = endDateStr.split('-');
+    const mNames = ['ENERO', 'FEBRERO', 'MARZO', 'ABRIL', 'MAYO', 'JUNIO', 'JULIO', 'AGOSTO', 'SETIEMBRE', 'OCTUBRE', 'NOVIEMBRE', 'DICIEMBRE'];
+    return `${parseInt(d1)} DE ${mNames[parseInt(m1) - 1]} - ${parseInt(d2)} DE ${mNames[parseInt(m2) - 1]}`;
+  } catch {
+    return 'SEMANA NUEVA';
+  }
+}
+
+export function toLocalDateString(date) {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+export function parseLocalDate(dateStr) {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  return new Date(y, m - 1, d);
+}
+
+export function getWeekRange(referenceDate = new Date()) {
+  const dow = referenceDate.getDay();
+  const diffToMonday = (dow + 6) % 7;
+  const monday = new Date(referenceDate);
+  monday.setDate(referenceDate.getDate() - diffToMonday);
+  const sunday = new Date(monday);
+  sunday.setDate(monday.getDate() + 6);
+  return { start: toLocalDateString(monday), end: toLocalDateString(sunday) };
+}
+
+export function getWeekDates(startDateStr) {
+  const base = startDateStr ? parseLocalDate(startDateStr) : parseLocalDate(getWeekRange(new Date()).start);
+  return DAYS.map((_, idx) => {
+    const d = new Date(base);
+    d.setDate(base.getDate() + idx);
+    const dd = String(d.getDate()).padStart(2, '0');
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const yyyy = d.getFullYear();
+    return `${dd}/${mm}/${yyyy}`;
+  });
+}
+
+export function getContrastColorHex(hexColor) {
+  const hex = (hexColor || '#000000').replace('#', '');
+  const r = parseInt(hex.substr(0, 2), 16);
+  const g = parseInt(hex.substr(2, 2), 16);
+  const b = parseInt(hex.substr(4, 2), 16);
+  const yiq = ((r * 299) + (g * 587) + (b * 114)) / 1000;
+  return yiq >= 128 ? 'FF000000' : 'FFFFFFFF';
+}
+
+==================== src\utils\excelExport.js ====================
+import ExcelJS from 'exceljs';
+import { DAYS, getShiftHours, getWeekDates } from './constants';
+import { excelCellShiftText } from './format';
+
+const BLACK = 'FF000000';
+const WHITE = 'FFFFFFFF';
+const HEADER_BLUE = 'FFB4C6E7';
+const STORE_BANNER = 'FFF4B084';
+const STORE_ROW_TINT = 'FFFCE4D6';
+const PURPLE = 'FF7030A0';
+const DEFAULT_SHIFT = { type: 'maÃ±ana', start: 0, end: 6 };
+
+const solid = (argb) => ({ type: 'pattern', pattern: 'solid', fgColor: { argb } });
+const toArgb = (color) => 'FF' + color.replace('#', '').toUpperCase();
+const edge = { style: 'thin', color: { argb: BLACK } };
+const thinBorder = { top: edge, left: edge, bottom: edge, right: edge };
+
+function uniqueSheetName(wb, label) {
+  const base = (label || 'SEMANA').replace(/[\\/*?:[\]]/g, '-').substring(0, 28) || 'SEMANA';
+  let name = base;
+  let i = 2;
+  while (wb.getWorksheet(name)) {
+    name = `${base} (${i})`;
+    i += 1;
+  }
+  return name;
+}
+
+function getCellStyleByType(type, personColor) {
+  if (type === 'descansa') {
+    return { fill: 'FFFF0000', fontColor: WHITE };
+  }
+  if (type === 'vacaciones') {
+    return { fill: 'FFCCE5FF', fontColor: 'FF004085' };
+  }
+  if (type === 'sin_turno') {
+    return { fill: 'FFF1F5F9', fontColor: 'FF94A3B8' };
+  }
+  return {
+    fill: toArgb(personColor),
+    fontColor: BLACK
+  };
+}
+
+export async function generateExcel(batch, currentLabel, currentStores, currentSchedule, currentStartDate) {
+  const wb = new ExcelJS.Workbook();
+  const batchToExport = batch.length > 0 ? batch : [{
+    label: currentLabel || 'SEMANA',
+    startDateSnapshot: currentStartDate,
+    storesSnapshot: currentStores,
+    scheduleSnapshot: currentSchedule
+  }];
+
+  batchToExport.forEach(week => {
+    const ws = wb.addWorksheet(uniqueSheetName(wb, week.label), {
+      pageSetup: { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 }
+    });
+
+    const weekDates = getWeekDates(week.startDateSnapshot || currentStartDate);
+
+    ws.mergeCells(1, 1, 2, 1);
+    const nameHeader = ws.getCell(1, 1);
+    nameHeader.value = 'Nombres';
+    nameHeader.font = { name: 'Calibri', size: 13, bold: true, color: { argb: BLACK } };
+    nameHeader.alignment = { horizontal: 'center', vertical: 'middle' };
+
+    DAYS.forEach((day, idx) => {
+      const col = 2 + idx;
+      const dayCell = ws.getCell(1, col);
+      dayCell.value = day;
+      dayCell.fill = solid(HEADER_BLUE);
+      dayCell.font = { name: 'Calibri', size: 11, bold: true, color: { argb: BLACK } };
+      dayCell.alignment = { horizontal: 'center', vertical: 'middle' };
+
+      const dateCell = ws.getCell(2, col);
+      dateCell.value = weekDates[idx];
+      dateCell.fill = solid(WHITE);
+      dateCell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: BLACK } };
+      dateCell.alignment = { horizontal: 'center', vertical: 'middle' };
+    });
+
+    ws.mergeCells(1, 9, 2, 9);
+    const hoursHeader = ws.getCell(1, 9);
+    hoursHeader.value = 'HORAS PROG.';
+    hoursHeader.fill = solid(PURPLE);
+    hoursHeader.font = { name: 'Calibri', size: 10, bold: true, color: { argb: WHITE } };
+    hoursHeader.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+
+    for (let r = 1; r <= 2; r++) {
+      ws.getRow(r).height = 22;
+      for (let c = 1; c <= 9; c++) {
+        ws.getCell(r, c).border = thinBorder;
+      }
+    }
+
+    let currentRow = 3;
+
+    week.storesSnapshot.forEach(store => {
+      if (!store.people || store.people.length === 0) return;
+
+      const storeCell = ws.getCell(currentRow, 1);
+      storeCell.value = store.name;
+      storeCell.fill = solid(STORE_BANNER);
+      storeCell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: BLACK } };
+      storeCell.alignment = { horizontal: 'center', vertical: 'middle' };
+      storeCell.border = thinBorder;
+
+      for (let c = 2; c <= 9; c++) {
+        const blankCell = ws.getCell(currentRow, c);
+        blankCell.fill = solid(STORE_ROW_TINT);
+        blankCell.border = thinBorder;
+      }
+      ws.getRow(currentRow).height = 22;
+      currentRow += 1;
+
+      store.people.forEach(person => {
+        const personFill = toArgb(person.color);
+
+        const personCell = ws.getCell(currentRow, 1);
+        personCell.value = person.name;
+        personCell.fill = solid(personFill);
+        personCell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: BLACK } };
+        personCell.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
+        personCell.border = thinBorder;
+
+        let totalHours = 0;
+
+        DAYS.forEach((day, idx) => {
+          const col = 2 + idx;
+          const sched = week.scheduleSnapshot?.[store.id]?.[person.id]?.[day] || DEFAULT_SHIFT;
+          totalHours += getShiftHours(sched);
+
+          const style = getCellStyleByType(sched.type, person.color);
+          const cell = ws.getCell(currentRow, col);
+          cell.value = excelCellShiftText(sched);
+          cell.fill = solid(style.fill);
+          cell.font = { name: 'Calibri', size: 10, bold: true, color: { argb: style.fontColor } };
+          cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+          cell.border = thinBorder;
+        });
+
+        const totalCell = ws.getCell(currentRow, 9);
+        totalCell.value = totalHours;
+        totalCell.fill = solid(personFill);
+        totalCell.font = { name: 'Calibri', size: 11, bold: true, color: { argb: BLACK } };
+        totalCell.alignment = { horizontal: 'center', vertical: 'middle' };
+        totalCell.border = thinBorder;
+
+        ws.getRow(currentRow).height = 30;
+        currentRow += 1;
+      });
+    });
+
+    ws.getColumn(1).width = 28;
+    for (let c = 2; c <= 8; c++) {
+      ws.getColumn(c).width = 23;
+    }
+    ws.getColumn(9).width = 14;
+  });
+
+  const buffer = await wb.xlsx.writeBuffer();
+  const blob = new Blob([buffer], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+  });
+  const fileNameLabel = (batchToExport[0]?.label || currentLabel || 'SEMANA').replace(/ /g, '_');
+  const suggestedName = `Horario_${fileNameLabel}.xlsx`;
+
+  if (typeof window.showSaveFilePicker === 'function') {
+    try {
+      const handle = await window.showSaveFilePicker({
+        suggestedName,
+        types: [
+          {
+            description: 'Archivo de Excel (.xlsx)',
+            accept: {
+              'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': ['.xlsx']
+            }
+          }
+        ]
+      });
+      const writable = await handle.createWritable();
+      await writable.write(blob);
+      await writable.close();
+      return true;
+    } catch (err) {
+      if (err?.name === 'AbortError') return false;
+      throw err;
+    }
+  }
+
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = suggestedName;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+  return true;
+}
+
+==================== src\utils\format.js ====================
+import { Sun, Sunset, Repeat, BedDouble, UserCheck, Plane } from 'lucide-react';
+import { DAYS, getShiftDetails, isFullDayShift, getBreakMeta } from './constants';
+
+export const SHORT_DAYS = {
+  LUNES: 'LUN',
+  MARTES: 'MAR',
+  MIÃ‰RCOLES: 'MIÃ‰',
+  JUEVES: 'JUE',
+  VIERNES: 'VIE',
+  SÃBADO: 'SÃB',
+  DOMINGO: 'DOM'
+};
+
+export const SHIFT_NAMES = {
+  maÃ±ana: 'MaÃ±ana',
+  tarde: 'Tarde 1',
+  tarde2: 'Tarde 2',
+  completo: 'DÃ­a completo',
+  descansa: 'Descanso',
+  vacaciones: 'Vacaciones',
+  sin_turno: 'Sin turno',
+  personalizado: 'Personalizado'
+};
+
+export const SHIFT_THEME = {
+  maÃ±ana: {
+    cell: 'bg-amber-50 border-amber-200 text-amber-900 hover:border-amber-400',
+    barOn: 'bg-amber-400',
+    barOff: 'bg-amber-100',
+    dot: 'bg-amber-400'
+  },
+  tarde: {
+    cell: 'bg-orange-50 border-orange-200 text-orange-900 hover:border-orange-400',
+    barOn: 'bg-orange-400',
+    barOff: 'bg-orange-100',
+    dot: 'bg-orange-400'
+  },
+  tarde2: {
+    cell: 'bg-rose-50 border-rose-200 text-rose-900 hover:border-rose-400',
+    barOn: 'bg-rose-400',
+    barOff: 'bg-rose-100',
+    dot: 'bg-rose-400'
+  },
+  completo: {
+    cell: 'bg-[#d50000] border-[#d50000] text-white hover:bg-red-700 hover:border-red-700',
+    barOn: 'bg-white',
+    barOff: 'bg-white/25',
+    dot: 'bg-[#d50000]'
+  },
+  descansa: {
+    cell: 'bg-red-50/50 border-dashed border-red-200 text-red-400 hover:border-red-300',
+    barOn: 'bg-red-200',
+    barOff: 'bg-red-100',
+    dot: 'bg-red-400'
+  },
+  vacaciones: {
+    cell: 'bg-sky-50 border-sky-200 text-sky-900 hover:border-sky-400',
+    barOn: 'bg-sky-400',
+    barOff: 'bg-sky-100',
+    dot: 'bg-sky-400'
+  },
+  sin_turno: {
+    cell: 'bg-slate-50 border-dashed border-slate-200 text-slate-400 hover:border-slate-300',
+    barOn: 'bg-slate-300',
+    barOff: 'bg-slate-200',
+    dot: 'bg-slate-300'
+  },
+  personalizado: {
+    cell: 'bg-violet-50 border-violet-200 text-violet-900 hover:border-violet-400',
+    barOn: 'bg-violet-500',
+    barOff: 'bg-violet-100',
+    dot: 'bg-violet-500'
+  }
+};
+
+export function hourLabel(index, edge = 'start') {
+  const h = 8 + index + (edge === 'end' ? 1 : 0);
+  const suffix = h >= 12 && h < 24 ? 'pm' : 'am';
+  const h12 = h > 12 ? h - 12 : h;
+  return `${h12}:00 ${suffix}`;
+}
+
+export function hourLabelCompact(index, edge = 'start') {
+  const h = 8 + index + (edge === 'end' ? 1 : 0);
+  const suffix = h >= 12 && h < 24 ? 'PM' : 'AM';
+  const h12 = h > 12 ? h - 12 : h;
+  return `${h12}:00${suffix}`;
+}
+
+export function getShiftRange(sched) {
+  if (!sched || sched.type === 'descansa' || sched.type === 'sin_turno' || sched.type === 'vacaciones') return null;
+  if (sched.type === 'personalizado' && sched.start < 0) return null;
+  const details = sched.type === 'personalizado' ? sched : getShiftDetails(sched.type);
+  const start = Math.max(0, details.start);
+  const end = Math.max(start, details.end);
+  return { start, end };
+}
+
+export function rangeLabel(sched) {
+  if (sched?.type === 'sin_turno') return 'No labora';
+  if (sched?.type === 'vacaciones') return 'De vacaciones';
+  const range = getShiftRange(sched);
+  if (!range) return 'DÃ­a libre';
+  return `${hourLabel(range.start, 'start')} â€“ ${hourLabel(range.end, 'end')}`;
+}
+
+export function breakBadgeLabel(sched) {
+  if (!sched) return '';
+  const details = sched.type === 'personalizado' ? sched : getShiftDetails(sched.type, undefined, undefined, sched.breakHour);
+  if (!isFullDayShift(sched.type, details.start, details.end)) return '';
+  const meta = getBreakMeta(sched.breakHour);
+  return `Refrig: ${meta.short}`;
+}
+
+export function excelCellShiftText(sched) {
+  if (!sched || sched.type === 'sin_turno') return 'â€”';
+  if (sched.type === 'descansa') return 'DESCANSO';
+  if (sched.type === 'vacaciones') return 'VACACIONES';
+  const range = getShiftRange(sched);
+  if (!range) return 'â€”';
+  const timeText = `${hourLabelCompact(range.start, 'start')} - ${hourLabelCompact(range.end, 'end')}`;
+  if (isFullDayShift(sched.type, range.start, range.end)) {
+    const meta = getBreakMeta(sched.breakHour);
+    return `${timeText}\n(REFRIG. ${meta.short})`;
+  }
+  return timeText;
+}
+
+export const PATTERNS = [
+  {
+    id: 'manana',
+    label: 'MaÃ±ana todos los dÃ­as',
+    description: `${rangeLabel({ type: 'maÃ±ana' })}, de lunes a domingo`
+  },
+  {
+    id: 'tarde',
+    label: 'Tarde todos los dÃ­as',
+    description: `${rangeLabel({ type: 'tarde' })}, de lunes a domingo`
+  },
+  {
+    id: 'alt-completo',
+    label: 'Alterna: completo y descanso',
+    description: 'Lun completo, mar descansa, miÃ© completoâ€¦'
+  },
+  {
+    id: 'alt-descanso',
+    label: 'Alterna: descanso y completo',
+    description: 'Lun descansa, mar completo, miÃ© descansaâ€¦'
+  },
+  {
+    id: 'vacaciones',
+    label: 'Vacaciones toda la semana',
+    description: 'De lunes a domingo en vacaciones'
+  },
+  {
+    id: 'auxiliar',
+    label: 'Auxiliar / Apoyo puntual',
+    description: 'Todos los dÃ­as sin turno, marcas solo los dÃ­as que apoya'
+  },
+  {
+    id: 'descanso',
+    label: 'Empezar en descanso',
+    description: 'Todos los dÃ­as en descanso, lo armas tÃº'
+  }
+];
+
+export const PATTERN_ICONS = {
+  manana: Sun,
+  tarde: Sunset,
+  'alt-completo': Repeat,
+  'alt-descanso': Repeat,
+  vacaciones: Plane,
+  auxiliar: UserCheck,
+  descanso: BedDouble
+};
+
+export function buildPattern(patternId) {
+  const result = {};
+  DAYS.forEach((day, i) => {
+    let type = 'descansa';
+    if (patternId === 'manana') type = 'maÃ±ana';
+    else if (patternId === 'tarde') type = 'tarde';
+    else if (patternId === 'alt-completo') type = i % 2 === 0 ? 'completo' : 'descansa';
+    else if (patternId === 'alt-descanso') type = i % 2 === 0 ? 'descansa' : 'completo';
+    else if (patternId === 'vacaciones') type = 'vacaciones';
+    else if (patternId === 'auxiliar') type = 'sin_turno';
+    const details = getShiftDetails(type);
+    result[day] = { ...details, type };
+  });
+  return result;
+}
+
+==================== src\utils\storage.js ====================
+const LOCAL_KEY = 'rojas-state';
+const AUTH_KEY = 'rojas-key';
+
+export const getKey = () => sessionStorage.getItem(AUTH_KEY) || '';
+export const setKey = (value) => sessionStorage.setItem(AUTH_KEY, value);
+export const clearKey = () => sessionStorage.removeItem(AUTH_KEY);
+
+function readLocal() {
+  try {
+    const raw = localStorage.getItem(LOCAL_KEY);
+    if (raw) return JSON.parse(raw);
+    const stores = localStorage.getItem('rojas-stores');
+    const schedule = localStorage.getItem('rojas-schedule');
+    if (stores && schedule) {
+      return {
+        stores: JSON.parse(stores),
+        schedule: JSON.parse(schedule),
+        batch: JSON.parse(localStorage.getItem('rojas-batch') || '[]')
+      };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+function writeLocal(doc) {
+  try {
+    localStorage.setItem(LOCAL_KEY, JSON.stringify(doc));
+  } catch {
+    return;
+  }
+}
+
+export async function verifyPassword(password) {
+  try {
+    const res = await fetch('/api/state', { headers: { 'x-admin-key': password } });
+    if (res.status === 401) return 'invalid';
+    if (res.ok) return 'ok';
+    return 'offline';
+  } catch {
+    return 'offline';
+  }
+}
+
+export async function loadState() {
+  try {
+    const res = await fetch('/api/state', { headers: { 'x-admin-key': getKey() } });
+    if (res.ok) {
+      const { data } = await res.json();
+      if (data) {
+        writeLocal(data);
+        return { data, remote: true };
+      }
+      return { data: readLocal(), remote: true };
+    }
+  } catch {
+    return { data: readLocal(), remote: false };
+  }
+  return { data: readLocal(), remote: false };
+}
+
+export async function saveState(doc, remote) {
+  writeLocal(doc);
+  if (!remote) return true;
+  try {
+    const res = await fetch('/api/state', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', 'x-admin-key': getKey() },
+      body: JSON.stringify(doc)
+    });
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+==================== src\App.jsx ====================
+import { useState, useEffect, useCallback, useRef } from 'react';
+import {
+  Download, Plus, Trash2, RotateCcw, CheckCircle2, AlertCircle, LogOut, TableProperties,
+  Cloud, CloudOff, Loader2, Upload, FileJson, Store, Users, Clock, CalendarCheck
+} from 'lucide-react';
+import StoreCard from './components/StoreCard';
+import DateRangePicker from './components/DateRangePicker';
+import Login from './components/Login';
+import PreviewExcel from './components/PreviewExcel';
+import { INITIAL_STORES, DAYS, formatWeekLabel, getShiftDetails, getShiftHours, toLocalDateString, getWeekRange, isFullDayShift } from './utils/constants';
+import { buildPattern } from './utils/format';
+import { generateExcel } from './utils/excelExport';
+import { loadState, saveState, getKey, clearKey } from './utils/storage';
+
+const DEFAULT_SHIFT = { type: 'maÃ±ana', start: 0, end: 6 };
+
+function buildInitialSchedule(stores) {
+  const initial = {};
+  stores.forEach(store => {
+    initial[store.id] = {};
+    store.people.forEach(person => {
+      initial[store.id][person.id] = {};
+      DAYS.forEach(day => {
+        initial[store.id][person.id][day] = { ...DEFAULT_SHIFT };
+      });
+    });
+  });
+  return initial;
+}
+
+function normalizeSchedule(stores, schedule) {
+  const next = {};
+  stores.forEach(store => {
+    next[store.id] = {};
+    store.people.forEach(person => {
+      next[store.id][person.id] = {};
+      DAYS.forEach(day => {
+        next[store.id][person.id][day] = schedule?.[store.id]?.[person.id]?.[day] || { ...DEFAULT_SHIFT };
+      });
+    });
+  });
+  return next;
+}
+
+function isValidDoc(doc) {
+  return Boolean(doc) && Array.isArray(doc.stores) && Boolean(doc.schedule) && typeof doc.schedule === 'object';
+}
+
+function Toast({ toast }) {
+  if (!toast) return null;
+  const isError = toast.type === 'error';
+  return (
+    <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[110] pop-in">
+      <div className={`flex items-center gap-2.5 px-5 py-3.5 rounded-2xl shadow-xl border text-sm font-bold tracking-wide ${isError ? 'bg-white border-red-200 text-red-700' : 'bg-slate-900 border-slate-900 text-white'}`}>
+        {isError ? <AlertCircle size={18} /> : <CheckCircle2 size={18} className="text-emerald-400" />}
+        {toast.message}
+      </div>
+    </div>
+  );
+}
+
+function SyncBadge({ status }) {
+  const config = {
+    saving: { icon: <Loader2 size={12} strokeWidth={3} className="animate-spin" />, text: 'Guardando...', color: 'text-slate-500' },
+    saved: { icon: <Cloud size={12} strokeWidth={3} />, text: 'Guardado en la nube', color: 'text-emerald-600' },
+    error: { icon: <CloudOff size={12} strokeWidth={3} />, text: 'Error al guardar', color: 'text-red-600' },
+    local: { icon: <CloudOff size={12} strokeWidth={3} />, text: 'Solo en este dispositivo', color: 'text-amber-600' },
+    idle: { icon: <Cloud size={12} strokeWidth={3} />, text: 'Cargando...', color: 'text-slate-400' }
+  }[status] || { icon: null, text: '', color: '' };
+  return (
+    <span className={`inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-widest ${config.color}`}>
+      {config.icon}{config.text}
+    </span>
+  );
+}
+
+function StepCard({ number, title, children }) {
+  return (
+    <div className="bg-slate-50 border border-slate-100 rounded-2xl p-4 flex flex-col gap-3">
+      <div className="flex items-center gap-2.5">
+        <span className="w-6 h-6 rounded-full bg-[#d50000] text-white text-xs font-black flex items-center justify-center shrink-0">{number}</span>
+        <h3 className="text-xs font-black text-slate-800 uppercase tracking-widest">{title}</h3>
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function StatCard({ icon, label, value }) {
+  return (
+    <div className="bg-white border border-slate-200 rounded-2xl px-4 py-3.5 flex items-center gap-3 shadow-sm">
+      <div className="w-10 h-10 rounded-xl bg-red-50 text-[#d50000] flex items-center justify-center shrink-0">{icon}</div>
+      <div className="min-w-0">
+        <div className="text-xl md:text-2xl font-black text-slate-900 leading-none">{value}</div>
+        <div className="text-[10px] font-black text-slate-400 uppercase tracking-widest mt-1 truncate">{label}</div>
+      </div>
+    </div>
+  );
+}
+
+export default function App() {
+  const [isAuthenticated, setIsAuthenticated] = useState(() => getKey() !== '');
+  const [stores, setStores] = useState(INITIAL_STORES);
+  const [schedule, setSchedule] = useState(() => buildInitialSchedule(INITIAL_STORES));
+  const [weekBatch, setWeekBatch] = useState([]);
+  const [ready, setReady] = useState(false);
+  const [syncStatus, setSyncStatus] = useState('idle');
+
+  const [startDate, setStartDate] = useState(() => getWeekRange(new Date()).start);
+  const [endDate, setEndDate] = useState(() => getWeekRange(new Date()).end);
+
+  const [isExporting, setIsExporting] = useState(false);
+  const [showGlobalPreview, setShowGlobalPreview] = useState(false);
+  const [toast, setToast] = useState(null);
+  const toastTimeoutRef = useRef(null);
+  const canSyncRef = useRef(false);
+  const isFirstSyncRef = useRef(true);
+
+  const showToast = useCallback((message, type = 'success') => {
+    if (toastTimeoutRef.current) clearTimeout(toastTimeoutRef.current);
+    setToast({ message, type });
+    toastTimeoutRef.current = setTimeout(() => setToast(null), 3200);
+  }, []);
+
+  useEffect(() => () => { if (toastTimeoutRef.current) clearTimeout(toastTimeoutRef.current); }, []);
+
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    let cancelled = false;
+    isFirstSyncRef.current = true;
+    loadState().then(({ data, remote }) => {
+      if (cancelled) return;
+      if (isValidDoc(data)) {
+        setStores(data.stores);
+        setSchedule(normalizeSchedule(data.stores, data.schedule));
+        setWeekBatch(Array.isArray(data.batch) ? data.batch : []);
+      }
+      canSyncRef.current = remote;
+      setSyncStatus(remote ? 'saved' : 'local');
+      setReady(true);
+    });
+    return () => { cancelled = true; };
+  }, [isAuthenticated]);
+
+  useEffect(() => {
+    if (!ready) return;
+    if (isFirstSyncRef.current) {
+      isFirstSyncRef.current = false;
+      return;
+    }
+    setSyncStatus(canSyncRef.current ? 'saving' : 'local');
+    const timer = setTimeout(async () => {
+      const ok = await saveState({ stores, schedule, batch: weekBatch }, canSyncRef.current);
+      setSyncStatus(canSyncRef.current ? (ok ? 'saved' : 'error') : 'local');
+    }, 700);
+    return () => clearTimeout(timer);
+  }, [ready, stores, schedule, weekBatch]);
+
+  if (!isAuthenticated) return <Login onLogin={() => setIsAuthenticated(true)} />;
+
+  if (!ready) {
+    return (
+      <div translate="no" className="min-h-screen bg-[#f0f4f8] flex items-center justify-center">
+        <div className="flex items-center gap-3 text-slate-500 font-bold text-sm">
+          <Loader2 size={20} strokeWidth={3} className="animate-spin text-[#d50000]" /> Cargando horarios...
+        </div>
+      </div>
+    );
+  }
+
+  const totalPeople = stores.reduce((sum, s) => sum + s.people.length, 0);
+  const totalHours = stores.reduce((sum, s) => sum + s.people.reduce((acc, p) =>
+    acc + DAYS.reduce((a, d) => a + getShiftHours(schedule[s.id]?.[p.id]?.[d]), 0), 0), 0);
+
+  const handleLogout = () => {
+    clearKey();
+    setReady(false);
+    setIsAuthenticated(false);
+  };
+
+  const handleDateChange = (start, end) => { setStartDate(start); setEndDate(end); };
+
+  const addPerson = (storeId, { name, color, pattern } = {}) => {
+    const store = stores.find(s => s.id === storeId);
+    if (!store) return;
+    const newId = 'p' + Date.now();
+    const finalName = (name || '').trim().toUpperCase() || `NUEVO ${store.people.length + 1}`;
+    const finalColor = /^#[0-9a-fA-F]{6}$/.test(color || '') ? color : '#d50000';
+    setStores(prev => prev.map(s => s.id === storeId ? { ...s, people: [...s.people, { id: newId, name: finalName, color: finalColor }] } : s));
+    setSchedule(prev => ({ ...prev, [storeId]: { ...prev[storeId], [newId]: buildPattern(pattern || 'auxiliar') } }));
+    showToast(`${finalName} agregado a la tienda`);
+  };
+
+  const removePerson = (storeId, personId) => {
+    setStores(prev => prev.map(store => store.id === storeId ? { ...store, people: store.people.filter(p => p.id !== personId) } : store));
+    setSchedule(prev => {
+      const nextStoreSchedule = { ...prev[storeId] };
+      delete nextStoreSchedule[personId];
+      return { ...prev, [storeId]: nextStoreSchedule };
+    });
+  };
+
+  const updatePersonName = (storeId, personId, name) => {
+    setStores(prev => prev.map(store => store.id === storeId ? { ...store, people: store.people.map(p => p.id === personId ? { ...p, name: name.toUpperCase() } : p) } : store));
+  };
+
+  const updatePersonColor = (storeId, personId, color) => {
+    setStores(prev => prev.map(store => store.id === storeId ? { ...store, people: store.people.map(p => p.id === personId ? { ...p, color } : p) } : store));
+  };
+
+  const updateShift = (storeId, personId, daysArray, type, startVal, endVal, breakHourVal) => {
+    setSchedule(prev => {
+      let start;
+      let end;
+      let breakHour;
+      if (type === 'personalizado') {
+        const fromRest = startVal < 0;
+        start = fromRest ? 0 : startVal;
+        end = fromRest ? 6 : (endVal >= start ? endVal : start);
+        if (isFullDayShift('personalizado', start, end)) {
+          breakHour = Number.isInteger(breakHourVal) ? breakHourVal : 5;
+        }
+      } else {
+        const details = getShiftDetails(type, undefined, undefined, breakHourVal);
+        start = details.start;
+        end = details.end;
+        breakHour = details.breakHour;
+      }
+      const nextPersonSchedule = { ...prev[storeId][personId] };
+      daysArray.forEach(d => {
+        nextPersonSchedule[d] = {
+          type,
+          start,
+          end,
+          ...(Number.isInteger(breakHour) ? { breakHour } : {})
+        };
+      });
+      return { ...prev, [storeId]: { ...prev[storeId], [personId]: nextPersonSchedule } };
+    });
+  };
+
+  const applyPattern = (storeId, personId, patternId) => {
+    setSchedule(prev => ({ ...prev, [storeId]: { ...prev[storeId], [personId]: buildPattern(patternId) } }));
+    showToast('Plantilla aplicada');
+  };
+
+  const addWeekToBatch = () => {
+    if (!startDate || !endDate) { showToast('Selecciona las fechas', 'error'); return; }
+    const label = formatWeekLabel(startDate, endDate);
+    const weekData = {
+      label,
+      startDateSnapshot: startDate,
+      storesSnapshot: JSON.parse(JSON.stringify(stores)),
+      scheduleSnapshot: JSON.parse(JSON.stringify(schedule))
+    };
+
+    const exists = weekBatch.some(w => w.label === label);
+    setWeekBatch(prev => {
+      if (exists) {
+        return prev.map(w => w.label === label ? weekData : w);
+      }
+      return [...prev, weekData];
+    });
+    showToast(exists ? 'Semana actualizada en la lista' : 'Semana guardada en la lista');
+  };
+
+  const handleExport = async () => {
+    setIsExporting(true);
+    try {
+      const saved = await generateExcel(weekBatch, formatWeekLabel(startDate, endDate), stores, schedule, startDate);
+      if (saved) showToast('Excel exportado correctamente');
+    } catch (e) {
+      console.error(e);
+      showToast('Error al exportar', 'error');
+    } finally {
+      setIsExporting(false);
+    }
+  };
+
+  const handleExportJson = () => {
+    const blob = new Blob([JSON.stringify({ stores, schedule, batch: weekBatch }, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `respaldo_horarios_${toLocalDateString(new Date())}.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    showToast('Respaldo JSON descargado');
+  };
+
+  const handleImportJson = (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const data = JSON.parse(reader.result);
+        if (!isValidDoc(data)) throw new Error('invalid');
+        setStores(data.stores);
+        setSchedule(normalizeSchedule(data.stores, data.schedule));
+        setWeekBatch(Array.isArray(data.batch) ? data.batch : []);
+        showToast('Respaldo importado');
+      } catch {
+        showToast('Archivo JSON invÃ¡lido', 'error');
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  };
+
+  const handleRemoveFromBatch = (index) => setWeekBatch(prev => prev.filter((_, idx) => idx !== index));
+  const handleClearBatch = () => setWeekBatch([]);
+
+  const handleResetApp = () => {
+    if (window.confirm('Â¿Restaurar la app por completo? Se perderÃ¡n todos los datos.')) {
+      setStores(INITIAL_STORES);
+      setSchedule(buildInitialSchedule(INITIAL_STORES));
+      setWeekBatch([]);
+      showToast('App restaurada');
+    }
+  };
+
+  return (
+    <div translate="no" className="min-h-screen bg-[#f0f4f8] text-slate-900 font-sans">
+      <header className="sticky top-0 z-40 bg-white/85 backdrop-blur-xl border-b border-slate-200">
+        <div className="max-w-[1400px] mx-auto px-4 md:px-8 h-[68px] flex items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-11 h-11 rounded-xl bg-gradient-to-br from-[#d50000] to-red-800 flex items-center justify-center shadow-md shadow-red-900/20 shrink-0">
+              <Store size={21} className="text-white" strokeWidth={2.5} />
+            </div>
+            <div className="min-w-0">
+              <h1 className="font-black text-slate-900 leading-tight truncate text-base md:text-lg">
+                Horarios <span className="text-[#d50000]">Tiendas Rojas</span>
+              </h1>
+              <SyncBadge status={syncStatus} />
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              onClick={() => setShowGlobalPreview(true)}
+              className="bg-slate-900 hover:bg-black text-white px-4 md:px-5 py-2.5 rounded-xl text-sm font-bold flex items-center gap-2 transition-all shadow-md active:scale-95"
+            >
+              <TableProperties size={17} strokeWidth={2.5} />
+              <span className="hidden sm:inline">Reporte global</span>
+            </button>
+            <button
+              onClick={handleLogout}
+              title="Cerrar sesiÃ³n"
+              className="p-2.5 rounded-xl border border-slate-200 text-slate-400 hover:text-slate-700 hover:bg-slate-50 transition-colors"
+            >
+              <LogOut size={18} strokeWidth={2.5} />
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main className="max-w-[1400px] mx-auto p-4 md:p-8 space-y-6">
+        <section className="bg-white rounded-[24px] shadow-sm border border-slate-200 p-5 md:p-6">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <StepCard number={1} title="Elige la semana">
+              <DateRangePicker startDate={startDate} endDate={endDate} onDateChange={handleDateChange} />
+            </StepCard>
+            <StepCard number={2} title="Arma los horarios">
+              <p className="text-xs font-semibold text-slate-500 leading-relaxed">
+                Toca cualquier dÃ­a de la tabla para cambiar el turno. Toca el nombre de una persona para editarla o usar una plantilla.
+              </p>
+            </StepCard>
+            <StepCard number={3} title="Guarda la semana">
+              <button
+                onClick={addWeekToBatch}
+                className="w-full bg-[#d50000] hover:bg-red-700 text-white px-5 py-3 rounded-xl text-sm font-bold flex items-center justify-center gap-2 transition-all shadow-md shadow-red-600/20 active:scale-95"
+              >
+                <Plus size={18} strokeWidth={3} /> Guardar en la lista
+              </button>
+            </StepCard>
+          </div>
+        </section>
+
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <StatCard icon={<Users size={20} strokeWidth={2.5} />} label="Personal" value={totalPeople} />
+          <StatCard icon={<Clock size={20} strokeWidth={2.5} />} label="Horas programadas" value={totalHours} />
+          <StatCard icon={<CalendarCheck size={20} strokeWidth={2.5} />} label="Semanas guardadas" value={weekBatch.length} />
+        </div>
+
+        <div className="space-y-6">
+          {stores.map(store => (
+            <StoreCard
+              key={store.id}
+              store={store}
+              schedule={schedule}
+              startDate={startDate}
+              onAddPerson={addPerson}
+              onRemovePerson={removePerson}
+              onUpdatePersonName={updatePersonName}
+              onUpdatePersonColor={updatePersonColor}
+              onUpdateShift={updateShift}
+              onApplyPattern={applyPattern}
+            />
+          ))}
+        </div>
+
+        <section className="bg-white rounded-[24px] shadow-sm border border-slate-200 p-5 md:p-8">
+          <div className="flex justify-between items-center mb-6 gap-4">
+            <div>
+              <h3 className="text-sm font-black text-slate-800 uppercase tracking-widest">Semanas listas para exportar</h3>
+              <p className="text-xs font-semibold text-slate-400 mt-1">Cada semana se exporta como una hoja distinta en el Excel.</p>
+            </div>
+            <button onClick={handleResetApp} className="text-xs text-slate-400 hover:text-red-600 font-bold transition-colors flex items-center gap-1.5 shrink-0">
+              <RotateCcw size={14} strokeWidth={3} /> Reiniciar app
+            </button>
+          </div>
+
+          <div className="space-y-3 mb-8">
+            {weekBatch.length === 0 ? (
+              <div className="text-slate-400 text-sm py-10 text-center bg-slate-50 rounded-2xl border border-dashed border-slate-200 font-bold">
+                AÃºn no hay semanas guardadas. Usa el paso 3 de arriba.
+              </div>
+            ) : (
+              weekBatch.map((w, i) => (
+                <div key={i} className="flex justify-between items-center bg-white border border-slate-200 px-5 py-4 rounded-2xl shadow-sm hover:border-slate-300 transition-colors">
+                  <span className="text-sm font-bold text-slate-800 flex items-center gap-3">
+                    <span className="w-7 h-7 rounded-full bg-red-50 text-[#d50000] text-xs font-black flex items-center justify-center shrink-0">{i + 1}</span>
+                    {w.label}
+                  </span>
+                  <button onClick={() => handleRemoveFromBatch(i)} className="p-2 text-slate-400 hover:bg-red-50 hover:text-[#d50000] rounded-xl transition-colors">
+                    <Trash2 size={18} strokeWidth={2.5} />
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
+
+          <div className="flex flex-col sm:flex-row flex-wrap gap-3 pt-6 border-t border-slate-100">
+            <button
+              onClick={handleExport}
+              disabled={isExporting || weekBatch.length === 0}
+              className="bg-slate-900 hover:bg-black disabled:bg-slate-200 disabled:text-slate-400 disabled:cursor-not-allowed text-white px-8 py-3.5 rounded-xl text-sm font-bold flex items-center justify-center gap-2 transition-all shadow-md active:scale-95"
+            >
+              <Download size={18} strokeWidth={3} /> {isExporting ? 'Procesando...' : 'Exportar a Excel'}
+            </button>
+            <button
+              onClick={handleClearBatch}
+              disabled={weekBatch.length === 0}
+              className="bg-white hover:bg-slate-50 border border-slate-200 text-slate-600 disabled:opacity-50 px-6 py-3.5 rounded-xl text-sm font-bold transition-all active:scale-95"
+            >
+              Vaciar lista
+            </button>
+            <div className="flex gap-3 sm:ml-auto">
+              <button onClick={handleExportJson} className="flex-1 bg-white hover:bg-slate-50 border border-slate-200 text-slate-600 px-5 py-3.5 rounded-xl text-sm font-bold flex items-center justify-center gap-2 transition-all active:scale-95">
+                <FileJson size={18} strokeWidth={2.5} /> Respaldo JSON
+              </button>
+              <label className="flex-1 bg-white hover:bg-slate-50 border border-slate-200 text-slate-600 px-5 py-3.5 rounded-xl text-sm font-bold flex items-center justify-center gap-2 transition-all active:scale-95 cursor-pointer">
+                <Upload size={18} strokeWidth={2.5} /> Importar JSON
+                <input type="file" accept="application/json,.json" onChange={handleImportJson} className="hidden" />
+              </label>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      <PreviewExcel isOpen={showGlobalPreview} onClose={() => setShowGlobalPreview(false)} stores={stores} schedule={schedule} startDate={startDate} />
+      <Toast toast={toast} />
+    </div>
+  );
+}
+
+==================== src\index.css ====================
+@import "tailwindcss";
+
+@layer base {
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
+  ::-webkit-scrollbar-track { background: #f1f5f9; }
+  ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+  ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+}
+
+.fade-in {
+  animation: fadeIn 0.3s ease-in-out;
+}
+
+.pop-in {
+  animation: popIn 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; transform: translateY(-5px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes popIn {
+  from { opacity: 0; transform: translateY(14px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+==================== src\main.jsx ====================
+import { StrictMode } from 'react'
+import { createRoot } from 'react-dom/client'
+import './index.css'
+import App from './App.jsx'
+
+createRoot(document.getElementById('root')).render(
+  <StrictMode>
+    <App />
+  </StrictMode>,
+)
+
+==================== eslint.config.js ====================
+import js from '@eslint/js'
+import globals from 'globals'
+import reactHooks from 'eslint-plugin-react-hooks'
+import reactRefresh from 'eslint-plugin-react-refresh'
+import { defineConfig, globalIgnores } from 'eslint/config'
+
+export default defineConfig([
+  globalIgnores(['dist']),
+  {
+    files: ['**/*.{js,jsx}'],
+    extends: [
+      js.configs.recommended,
+      reactHooks.configs.flat.recommended,
+      reactRefresh.configs.vite,
+    ],
+    languageOptions: {
+      globals: globals.browser,
+      parserOptions: { ecmaFeatures: { jsx: true } },
+    },
+  },
+])
+
+==================== index.html ====================
+<!doctype html>
+<html lang="es" translate="no">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="/vite.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="google" content="notranslate" />
+    <title>Horarios Tiendas Rojas</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.jsx"></script>
+  </body>
+</html>
+
+==================== package.json ====================
+{
+  "name": "generador-horarios",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "lint": "eslint .",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "exceljs": "^4.4.0",
+    "lucide-react": "^1.42.0",
+    "react": "^19.2.8",
+    "react-dom": "^19.2.8"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "@tailwindcss/postcss": "^4.3.3",
+    "@tailwindcss/vite": "^4.3.3",
+    "@types/react": "^19.2.18",
+    "@types/react-dom": "^19.2.4",
+    "@vitejs/plugin-react": "^6.1.0",
+    "autoprefixer": "^10.5.5",
+    "eslint": "^10.9.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "eslint-plugin-react-refresh": "^0.5.4",
+    "globals": "^17.11.0",
+    "postcss": "^8.5.28",
+    "tailwindcss": "^4.3.3",
+    "vite": "^8.2.2"
+  }
+}
+
+==================== README.md ====================
+# React + Vite
+
+This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+
+Currently, two official plugins are available:
+
+- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
+- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+
+## React Compiler
+
+The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+
+## Expanding the ESLint configuration
+
+If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and [`typescript-eslint`](https://typescript-eslint.io) in your project.
+
+==================== tailwind.config.js ====================
+/** @type {import('tailwindcss').Config} */
+export default {
+  content: [
+    "./index.html",
+    "./src/**/*.{js,ts,jsx,tsx}",
+  ],
+  theme: {
+    extend: {},
+  },
+  plugins: [],
+}
+
+==================== vite.config.js ====================
+import { defineConfig } from 'vite'
+import react from '@vitejs/plugin-react'
+import tailwindcss from '@tailwindcss/vite'
+
+// https://vite.dev/config/
+export default defineConfig({
+  plugins: [
+    tailwindcss(),
+    react()
+  ],
+})
+

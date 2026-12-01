@@ -25,7 +25,13 @@ export default async function handler(req, res) {
 
     if (req.method === 'PUT') {
       const body = typeof req.body === 'string' ? JSON.parse(req.body) : req.body;
-      if (!body || !Array.isArray(body.stores) || typeof body.schedule !== 'object') {
+      if (
+        !body ||
+        !Array.isArray(body.stores) ||
+        typeof body.schedule !== 'object' ||
+        body.schedule === null ||
+        (body.batch !== undefined && !Array.isArray(body.batch))
+      ) {
         return res.status(400).json({ error: 'invalid_body' });
       }
       const response = await fetch(REDIS_URL, {
